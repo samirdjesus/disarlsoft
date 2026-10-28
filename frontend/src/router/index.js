@@ -6,7 +6,9 @@ const EstadoView = () => import('@/modules/shared/EstadoView.vue')
 
 // Pantallas ya construidas: ruta → componente. Cada módulo nuevo se registra aquí.
 // Las rutas del menú que no están en esta lista muestran el aviso "en construcción".
-const IMPLEMENTADAS = {}
+const IMPLEMENTADAS = {
+  '/admin/productos': () => import('@/modules/productos/ProductosView.vue'),
+}
 
 const rutasDelMenu = MENU.flatMap((grupo) => grupo.items).map((item) => ({
   path: item.ruta,

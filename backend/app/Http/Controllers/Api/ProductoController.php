@@ -14,6 +14,17 @@ class ProductoController extends Controller
     {
         $query = Producto::with(['marca', 'linea', 'proveedor']);
 
+        // Búsqueda general: nombre, código de barras, código del proveedor o referencia.
+        // Con el lector de código de barras basta escanear en el cuadro de búsqueda.
+        if ($request->filled('buscar')) {
+            $texto = '%' . $request->buscar . '%';
+            $query->where(fn ($q) => $q
+                ->where('nombre_producto', 'ilike', $texto)
+                ->orWhere('cod_producto', 'ilike', $texto)
+                ->orWhere('codigo_proveedor', 'ilike', $texto)
+                ->orWhere('ref_producto', 'ilike', $texto));
+        }
+
         if ($request->filled('nombre'))       $query->where('nombre_producto', 'ilike', '%' . $request->nombre . '%');
         if ($request->filled('id_marca'))     $query->where('id_marca', $request->id_marca);
         if ($request->filled('id_linea'))     $query->where('id_linea', $request->id_linea);
@@ -112,8 +123,8 @@ class ProductoController extends Controller
         return response()->json($producto->fresh(['marca', 'linea', 'proveedor']));
     }
 
-    // "Eliminar" = desactivar, nunca borrado físico — un producto puede
-    // estar referenciado en ventas/compras históricas ya realizadas.
+    // "Eliminar" = desactivar, nunca borrado físico: un producto puede estar
+    // referenciado en ventas y compras históricas.
     public function destroy(int $id): JsonResponse
     {
         $producto = Producto::find($id);

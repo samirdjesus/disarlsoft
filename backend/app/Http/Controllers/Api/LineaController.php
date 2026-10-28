@@ -3,17 +3,6 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
-
-class LineaController extends Controller
-{
-    //
-}
-<?php
-
-namespace App\Http\Controllers\Api;
-
-use App\Http\Controllers\Controller;
 use App\Models\Linea;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -66,6 +55,7 @@ class LineaController extends Controller
             return response()->json(['message' => 'Línea no encontrada'], 404);
         }
 
+        // Si hay productos con esta línea, la llave foránea rechaza el borrado sola
         $linea->delete();
         return response()->json(['message' => 'Línea eliminada correctamente']);
     }
