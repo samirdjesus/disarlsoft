@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Linea;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
@@ -55,8 +56,16 @@ class LineaController extends Controller
             return response()->json(['message' => 'Línea no encontrada'], 404);
         }
 
-        // Si hay productos con esta línea, la llave foránea rechaza el borrado sola
-        $linea->delete();
+        try {
+            $linea->delete();
+        } catch (QueryException $e) {
+            // 23503 = llave foránea: hay productos que usan esta línea
+            if ($e->getCode() === '23503') {
+                return response()->json(['message' => 'No se puede eliminar: hay productos en esta línea. Cámbiales la línea primero.'], 422);
+            }
+            throw $e;
+        }
+
         return response()->json(['message' => 'Línea eliminada correctamente']);
     }
 }

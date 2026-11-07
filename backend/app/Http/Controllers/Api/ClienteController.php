@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Cliente;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
@@ -14,11 +15,22 @@ class ClienteController extends Controller
     {
         $query = Cliente::query();
 
+        // Búsqueda general: nombre o cédula/NIT (útil en el mostrador)
+        if ($request->filled('buscar')) {
+            $texto = '%' . $request->buscar . '%';
+            $query->where(fn ($q) => $q
+                ->where('nombre_cliente', 'ilike', $texto)
+                ->orWhere('identificacion', 'ilike', $texto));
+        }
+
         if ($request->filled('nombre')) {
             $query->where('nombre_cliente', 'ilike', '%' . $request->nombre . '%');
         }
         if ($request->filled('identificacion')) {
             $query->where('identificacion', $request->identificacion);
+        }
+        if ($request->has('activo')) {
+            $query->where('activo', $request->boolean('activo'));
         }
 
         return response()->json(
@@ -38,13 +50,13 @@ class ClienteController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'nombre_cliente'  => 'required|string|max:150',
-            'identificacion'  => 'nullable|string|max:30|unique:clientes,identificacion',
-            'telefono'        => 'nullable|string|max:20',
-            'celular'         => 'nullable|string|max:20',
-            'correo'          => 'nullable|email|max:120',
-            'direccion'       => 'nullable|string|max:200',
-            'ciudad'          => 'nullable|string|max:80',
+            'nombre_cliente' => 'required|string|max:150',
+            'identificacion' => 'nullable|string|max:30|unique:clientes,identificacion',
+            'telefono'       => 'nullable|string|max:20',
+            'celular'        => 'nullable|string|max:20',
+            'correo'         => 'nullable|email|max:120',
+            'direccion'      => 'nullable|string|max:200',
+            'ciudad'         => 'nullable|string|max:80',
         ]);
 
         if ($validator->fails()) {
@@ -81,6 +93,7 @@ class ClienteController extends Controller
         return response()->json($cliente);
     }
 
+    // Un cliente con ventas no se elimina: se desactiva.
     public function destroy(int $id): JsonResponse
     {
         $cliente = Cliente::find($id);
@@ -88,7 +101,15 @@ class ClienteController extends Controller
             return response()->json(['message' => 'Cliente no encontrado'], 404);
         }
 
-        $cliente->delete();
+        try {
+            $cliente->delete();
+        } catch (QueryException $e) {
+            if ($e->getCode() === '23503') {
+                return response()->json(['message' => 'No se puede eliminar: el cliente tiene ventas. Desactívalo en su lugar.'], 422);
+            }
+            throw $e;
+        }
+
         return response()->json(['message' => 'Cliente eliminado correctamente']);
     }
 }

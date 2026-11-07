@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Proveedor;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
@@ -13,6 +14,14 @@ class ProveedorController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = Proveedor::query();
+
+        // Búsqueda general: nombre o NIT
+        if ($request->filled('buscar')) {
+            $texto = '%' . $request->buscar . '%';
+            $query->where(fn ($q) => $q
+                ->where('nombre_proveedor', 'ilike', $texto)
+                ->orWhere('nit', 'ilike', $texto));
+        }
 
         if ($request->filled('nombre')) {
             $query->where('nombre_proveedor', 'ilike', '%' . $request->nombre . '%');
@@ -83,6 +92,7 @@ class ProveedorController extends Controller
         return response()->json($proveedor);
     }
 
+    // Un proveedor con historial (productos, órdenes, facturas) no se elimina: se desactiva.
     public function destroy(int $id): JsonResponse
     {
         $proveedor = Proveedor::find($id);
@@ -90,10 +100,15 @@ class ProveedorController extends Controller
             return response()->json(['message' => 'Proveedor no encontrado'], 404);
         }
 
-        // Igual que con Marcas: si ya tiene productos u órdenes de compra
-        // asociadas, la FK correspondiente va a rechazar el borrado sola
-        // una vez que existan esas tablas (RESTRICT por defecto).
-        $proveedor->delete();
+        try {
+            $proveedor->delete();
+        } catch (QueryException $e) {
+            if ($e->getCode() === '23503') {
+                return response()->json(['message' => 'No se puede eliminar: el proveedor tiene historial. Desactívalo en su lugar.'], 422);
+            }
+            throw $e;
+        }
+
         return response()->json(['message' => 'Proveedor eliminado correctamente']);
     }
 }

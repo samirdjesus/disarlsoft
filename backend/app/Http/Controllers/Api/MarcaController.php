@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Marca;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
@@ -55,11 +56,16 @@ class MarcaController extends Controller
             return response()->json(['message' => 'Marca no encontrada'], 404);
         }
 
-        // Antes de borrar: si ya hay productos usando esta marca, la FK
-        // de productos.id_marca lo va a rechazar solo (RESTRICT por defecto),
-        // así que ni siquiera necesitamos chequearlo manualmente aquí —
-        // Postgres nos protege de dejar productos huérfanos.
-        $marca->delete();
+        try {
+            $marca->delete();
+        } catch (QueryException $e) {
+            // 23503 = llave foránea: hay productos que usan esta marca
+            if ($e->getCode() === '23503') {
+                return response()->json(['message' => 'No se puede eliminar: hay productos con esta marca. Cámbiales la marca primero.'], 422);
+            }
+            throw $e;
+        }
+
         return response()->json(['message' => 'Marca eliminada correctamente']);
     }
 }
