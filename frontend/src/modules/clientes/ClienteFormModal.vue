@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { mensajeError } from '@/api/http'
 import FormField from '@/components/ui/FormField.vue'
 import ModalDialog from '@/components/ui/ModalDialog.vue'
-import { actualizarCliente, crearCliente } from '../../modules/proveedores/api'
+import { actualizarCliente, crearCliente } from './api'
 
 const props = defineProps({
   abierto: { type: Boolean, default: false },

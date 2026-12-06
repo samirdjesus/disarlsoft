@@ -3,7 +3,11 @@ import http, { mensajeError } from '@/api/http'
 
 // Listado paginado con filtros, reutilizable por todos los módulos.
 // Espera la respuesta paginada de Laravel: { data, last_page, total }.
-export function useListado(ruta, filtrosIniciales = {}, porPagina = 20) {
+// `ruta` puede ser un texto o una función que la arma en cada consulta (p. ej. según el almacén);
+// si la función devuelve null, no se consulta.
+// `opciones.inmediato = false` evita la primera consulta al montar.
+export function useListado(ruta, filtrosIniciales = {}, porPagina = 20, opciones = {}) {
+  const { inmediato = true } = opciones
   const filas = ref([])
   const pagina = ref(1)
   const ultimaPagina = ref(1)
@@ -17,6 +21,14 @@ export function useListado(ruta, filtrosIniciales = {}, porPagina = 20) {
 
   async function cargar() {
     const consulta = ++consultaVigente
+    const url = typeof ruta === 'function' ? ruta() : ruta
+    if (!url) {
+      filas.value = []
+      total.value = 0
+      ultimaPagina.value = 1
+      cargando.value = false
+      return
+    }
     cargando.value = true
     error.value = ''
 
@@ -27,7 +39,7 @@ export function useListado(ruta, filtrosIniciales = {}, porPagina = 20) {
     }
 
     try {
-      const { data } = await http.get(ruta, { params })
+      const { data } = await http.get(url, { params })
       if (consulta !== consultaVigente) return // llegó una respuesta vieja: se descarta
       filas.value = data.data
       ultimaPagina.value = data.last_page
@@ -57,7 +69,7 @@ export function useListado(ruta, filtrosIniciales = {}, porPagina = 20) {
     return cargar()
   }
 
-  onMounted(cargar)
+  if (inmediato) onMounted(cargar)
   onBeforeUnmount(() => clearTimeout(temporizador))
 
   return { filas, pagina, ultimaPagina, total, cargando, error, filtros, cargar, aplicarFiltros, buscarConRetraso, irA }

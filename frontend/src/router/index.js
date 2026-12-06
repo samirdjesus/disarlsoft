@@ -7,7 +7,33 @@ const EstadoView = () => import('@/modules/shared/EstadoView.vue')
 // Pantallas ya construidas: ruta → componente. Cada módulo nuevo se registra aquí.
 // Las rutas del menú que no están en esta lista muestran el aviso "en construcción".
 const IMPLEMENTADAS = {
+  '/ventas': () => import('@/modules/ventas/VentasView.vue'),
+  '/ventas/vender': () => import('@/modules/ventas/VenderView.vue'),
+  '/compras/ordenes': () => import('@/modules/compras/OrdenesView.vue'),
+  '/compras/facturas': () => import('@/modules/compras/FacturasView.vue'),
+  '/compras/recibir': () => import('@/modules/compras/RecibirView.vue'),
+  '/compras/novedades': () => import('@/modules/compras/NovedadesView.vue'),
+  '/inventario': () => import('@/modules/inventario/ExistenciasView.vue'),
+  '/inventario/movimientos': () => import('@/modules/inventario/MovimientosView.vue'),
+  '/inventario/tomas': () => import('@/modules/inventario/TomasView.vue'),
+  '/inventario/ajustes': () => import('@/modules/inventario/AjustesView.vue'),
+  '/inventario/traslados': () => import('@/modules/traslados/TrasladosView.vue'),
+  '/inventario/embalajes': () => import('@/modules/embalajes/EmbalajesView.vue'),
+  '/devoluciones/proveedores': () => import('@/modules/devoluciones/DevolucionesProveedorView.vue'),
+  '/devoluciones/clientes': () => import('@/modules/devoluciones/DevolucionesClienteView.vue'),
+  '/informes/ventas': () => import('@/modules/informes/InformeView.vue'),
+  '/informes/compras': () => import('@/modules/informes/InformeView.vue'),
+  '/informes/devoluciones': () => import('@/modules/informes/InformeView.vue'),
+  '/informes/traslados': () => import('@/modules/informes/InformeView.vue'),
+  '/informes/inventario': () => import('@/modules/informes/InformeView.vue'),
   '/admin/productos': () => import('@/modules/productos/ProductosView.vue'),
+  '/admin/marcas': () => import('@/modules/marcas/MarcasView.vue'),
+  '/admin/lineas': () => import('@/modules/lineas/LineasView.vue'),
+  '/admin/proveedores': () => import('@/modules/proveedores/ProveedoresView.vue'),
+  '/admin/clientes': () => import('@/modules/clientes/ClientesView.vue'),
+  '/admin/almacenes': () => import('@/modules/usuarios/AlmacenesView.vue'),
+  '/admin/usuarios': () => import('@/modules/usuarios/UsuariosView.vue'),
+  '/admin/roles': () => import('@/modules/usuarios/RolesView.vue'),
 }
 
 const rutasDelMenu = MENU.flatMap((grupo) => grupo.items).map((item) => ({

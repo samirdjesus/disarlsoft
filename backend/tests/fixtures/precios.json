@@ -1,0 +1,461 @@
+[
+  {
+    "nombre": "Producto de prueba, 1 unidad",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 10500
+        },
+        "cantidad": 1
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 14820.0,
+      "lineas": [
+        {
+          "total_final": 14820.0,
+          "iva": 2366.22,
+          "utilidad": 1053.78,
+          "bajo_minimo": false
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Producto de prueba, 3 unidades",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 10500
+        },
+        "cantidad": 3
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 44460.0,
+      "lineas": [
+        {
+          "total_final": 44460.0,
+          "iva": 7098.66,
+          "utilidad": 3161.34,
+          "bajo_minimo": false
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "10 % de descuento en la línea (multiplica por 1 - %)",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 10500
+        },
+        "cantidad": 1,
+        "descuento_pct": 10
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 13300.0,
+      "lineas": [
+        {
+          "total_final": 13300.0,
+          "iva": 2123.53,
+          "utilidad": -223.53,
+          "bajo_minimo": false
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Descuento de $500 en la línea",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 10500
+        },
+        "cantidad": 1,
+        "descuento_valor": 500
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 14300.0,
+      "lineas": [
+        {
+          "total_final": 14300.0,
+          "iva": 2283.19,
+          "utilidad": 616.81,
+          "bajo_minimo": false
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "10 % y $500 juntos en la línea",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 10500
+        },
+        "cantidad": 2,
+        "descuento_pct": 10,
+        "descuento_valor": 500
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 26200.0,
+      "lineas": [
+        {
+          "total_final": 26200.0,
+          "iva": 4183.19,
+          "utilidad": -783.19,
+          "bajo_minimo": false
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Docena promocional de 14",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 14,
+          "val_min": 10500
+        },
+        "cantidad": 1
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 12703.0,
+      "lineas": [
+        {
+          "total_final": 12703.0,
+          "iva": 2028.21,
+          "utilidad": 903.36,
+          "bajo_minimo": false
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Descuento en valor del producto de $300 (sin IVA)",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 300,
+          "docena": 12,
+          "val_min": 10500
+        },
+        "cantidad": 1
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 14430.0,
+      "lineas": [
+        {
+          "total_final": 14430.0,
+          "iva": 2303.95,
+          "utilidad": 1026.05,
+          "bajo_minimo": false
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Descuento en valor mayor que la línea: queda en cero",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 10500
+        },
+        "cantidad": 1,
+        "descuento_valor": 99999
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 0.0,
+      "lineas": [
+        {
+          "total_final": 0.0,
+          "iva": 0.0,
+          "utilidad": -11400.0,
+          "bajo_minimo": true
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Carrito de dos líneas con 10 % de descuento",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 10500
+        },
+        "cantidad": 1
+      },
+      {
+        "producto": {
+          "precio_lista": 5000,
+          "impuesto": 0.19,
+          "utilidad": 0.25,
+          "descuentopf": 0,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 6000
+        },
+        "cantidad": 2
+      }
+    ],
+    "carrito": {
+      "pct": 10,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 24588.0,
+      "lineas": [
+        {
+          "total_final": 13338.0,
+          "iva": 2129.6,
+          "utilidad": -191.6,
+          "bajo_minimo": false
+        },
+        {
+          "total_final": 11250.0,
+          "iva": 1796.22,
+          "utilidad": -546.22,
+          "bajo_minimo": true
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Carrito con 5 % y $1.000 de descuento",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 10500
+        },
+        "cantidad": 2
+      },
+      {
+        "producto": {
+          "precio_lista": 5000,
+          "impuesto": 0.19,
+          "utilidad": 0.25,
+          "descuentopf": 0,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 6000
+        },
+        "cantidad": 1
+      }
+    ],
+    "carrito": {
+      "pct": 5,
+      "valor": 1000
+    },
+    "esperado": {
+      "total": 33096.0,
+      "lineas": [
+        {
+          "total_final": 27332.56,
+          "iva": 4364.02,
+          "utilidad": 168.54,
+          "bajo_minimo": false
+        },
+        {
+          "total_final": 5763.44,
+          "iva": 920.21,
+          "utilidad": -156.77,
+          "bajo_minimo": true
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Valor mínimo: precio por debajo",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 15000
+        },
+        "cantidad": 1
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 14820.0,
+      "lineas": [
+        {
+          "total_final": 14820.0,
+          "iva": 2366.22,
+          "utilidad": 1053.78,
+          "bajo_minimo": true
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Valor mínimo: descuento lo deja por debajo",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": 14000
+        },
+        "cantidad": 1,
+        "descuento_pct": 10
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 13300.0,
+      "lineas": [
+        {
+          "total_final": 13300.0,
+          "iva": 2123.53,
+          "utilidad": -223.53,
+          "bajo_minimo": true
+        }
+      ]
+    }
+  },
+  {
+    "nombre": "Sin valor mínimo definido",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 12000,
+          "impuesto": 0.19,
+          "utilidad": 0.3,
+          "descuentopf": 0.05,
+          "valor_descuento": 0,
+          "docena": 12,
+          "val_min": null
+        },
+        "cantidad": 1,
+        "descuento_pct": 30
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 10400.0,
+      "lineas": [
+        {
+          "total_final": 10400.0,
+          "iva": 1660.5,
+          "utilidad": -2660.5,
+          "bajo_minimo": false
+        }
+      ]
+    }
+  }
+]

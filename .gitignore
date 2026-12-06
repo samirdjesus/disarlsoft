@@ -1,0 +1,3 @@
+# Configuración local de Claude Code (propia de cada equipo)
+.claude/settings.local.json
+backend/.claude/settings.local.json

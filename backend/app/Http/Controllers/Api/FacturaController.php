@@ -3,413 +3,445 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\DetalleFactura;
 use App\Models\Factura;
-use App\Models\InventarioAlmacen;
-use App\Models\InventarioMovimiento;
-use App\Models\Novedad;
+use App\Models\OrdenCompra;
 use App\Models\Producto;
-use Illuminate\Http\Request;
+use App\Models\Proveedor;
+use App\Services\CalculadoraPrecio;
+use App\Services\ComparadorCompra;
+use App\Services\Inventario;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
+/**
+ * Facturas de compra (la factura física del proveedor), con o sin orden de compra.
+ *
+ * 1. Se registra el encabezado (proveedor, almacén, número, fecha y, si la hay, la orden).
+ * 2. Se cargan los productos: con el lector (cada lectura suma) o escribiendo la cantidad (reemplaza).
+ *    Cada cambio se guarda de inmediato, así un corte de luz no pierde lo digitado.
+ * 3. En "Recibir compra" se compara con la orden y se procesa (RecepcionCompraController).
+ *
+ * Mientras está "registrada" todo se puede corregir o anular; procesada ya no cambia.
+ * Los totales los calcula el servidor.
+ */
 class FacturaController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = Factura::with(['proveedor', 'almacen', 'orden']);
+        $validator = Validator::make($request->all(), [
+            'id_almacen' => 'nullable|integer',
+            'id_proveedor' => 'nullable|integer',
+            'estado' => 'nullable|in:registrada,comparada,procesada,anulada',
+            'tipo_compra' => 'nullable|in:con_orden,directa',
+            'buscar' => 'nullable|string|max:60',
+            'fecha_desde' => 'nullable|date',
+            'fecha_hasta' => 'nullable|date',
+        ]);
 
-        if ($request->filled('id_almacen'))   $query->where('id_almacen', $request->id_almacen);
-        if ($request->filled('id_proveedor')) $query->where('id_proveedor', $request->id_proveedor);
-        if ($request->filled('estado'))       $query->where('estado', $request->estado);
-        if ($request->filled('tipo_compra'))  $query->where('tipo_compra', $request->tipo_compra);
+        if ($validator->fails()) {
+            return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
+        }
+
+        $query = Factura::with([
+            'proveedor:id_proveedor,nombre_proveedor,nit',
+            'almacen:id_almacen,nombre',
+            'orden:id_orden,numero_orden',
+            'usuario:id_usuario,nombre',
+        ])->withCount('detalles');
+
+        if ($request->filled('id_almacen')) {
+            $query->where('id_almacen', $request->id_almacen);
+        }
+        if ($request->filled('id_proveedor')) {
+            $query->where('id_proveedor', $request->id_proveedor);
+        }
+        if ($request->filled('estado')) {
+            $query->where('estado', $request->estado);
+        }
+        if ($request->filled('tipo_compra')) {
+            $query->where('tipo_compra', $request->tipo_compra);
+        }
+        if ($request->filled('fecha_desde')) {
+            $query->where('fecha_factura', '>=', $request->fecha_desde);
+        }
+        if ($request->filled('fecha_hasta')) {
+            $query->where('fecha_factura', '<=', $request->fecha_hasta);
+        }
+        if ($request->filled('buscar')) {
+            $query->where('numero_factura', 'ilike', '%'.addcslashes($request->buscar, '%_\\').'%');
+        }
 
         $this->limitarAlmacenes($query, $request);
 
-        return response()->json($query->orderByDesc('id_factura')->paginate($request->get('per_page', 20)));
+        $porPagina = max(1, min(100, (int) $request->get('per_page', 20)));
+
+        return response()->json($query->orderByDesc('id_factura')->paginate($porPagina));
     }
 
     public function show(Request $request, int $id): JsonResponse
     {
-        $factura = Factura::with(['detalles.producto', 'proveedor', 'almacen', 'orden.detalles'])->find($id);
-        if (!$factura) {
-            return response()->json(['message' => 'Factura no encontrada'], 404);
-        }
-
+        $factura = $this->cargarDetalle($id);
         $this->autorizarAlmacen($request, $factura->id_almacen);
 
         return response()->json($factura);
     }
 
-    // POST /facturas: registra la factura, CON o SIN orden de compra.
-    // Si no llega id_orden, tipo_compra se infiere como 'directa'.
+    // POST /facturas: el encabezado. Con id_orden es "con_orden"; sin ella, compra directa.
     public function store(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'numero_factura'                => 'required|string|max:60',
-            'id_orden'                      => 'nullable|integer|exists:ordenes_compra,id_orden',
-            'id_proveedor'                  => 'required|integer|exists:proveedores,id_proveedor',
-            'id_almacen'                    => 'required|integer|exists:almacenes,id_almacen',
-            'fecha_factura'                 => 'required|date',
-            'observaciones'                 => 'nullable|string|max:300',
-            'detalles'                      => 'required|array|min:1',
-            'detalles.*.id_producto'        => 'required|integer|exists:productos,id_producto',
-            'detalles.*.precio_compra'      => 'required|numeric|min:0',
-            'detalles.*.cantidad_facturada' => 'required|numeric|min:0.01',
+            'numero_factura' => 'required|string|max:60',
+            'id_orden' => 'nullable|integer|exists:ordenes_compra,id_orden',
+            'id_proveedor' => 'required|integer|exists:proveedores,id_proveedor',
+            'id_almacen' => 'required|integer|exists:almacenes,id_almacen',
+            'fecha_factura' => 'required|date|before_or_equal:today',
+            'observaciones' => 'nullable|string|max:300',
+        ], [
+            'fecha_factura.before_or_equal' => 'La fecha de la factura no puede ser futura.',
         ]);
 
         if ($validator->fails()) {
             return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
         }
 
-        // Evita cargar la misma factura física dos veces (la BD también lo rechaza
-        // por el unique, pero así el mensaje es más claro)
-        $yaExiste = Factura::where('id_proveedor', $request->id_proveedor)
-            ->where('numero_factura', $request->numero_factura)
-            ->exists();
+        $idAlmacen = (int) $request->id_almacen;
+        $this->autorizarAlmacen($request, $idAlmacen);
 
-        if ($yaExiste) {
-            return response()->json(['message' => 'Ya existe una factura con ese número para este proveedor.'], 422);
+        if (! Proveedor::where('id_proveedor', $request->id_proveedor)->value('activo')) {
+            return response()->json(['message' => 'El proveedor está inactivo.'], 422);
         }
 
-        $factura = DB::transaction(function () use ($request) {
-            $subtotal = 0;
-            $lineas = [];
+        $numero = trim($request->numero_factura);
 
-            foreach ($request->detalles as $d) {
-                $producto = Producto::find($d['id_producto']);
-                $totalLinea = round($d['precio_compra'] * $d['cantidad_facturada'], 2);
-                $subtotal += $totalLinea;
+        try {
+            $factura = DB::transaction(function () use ($request, $idAlmacen, $numero) {
+                if ($request->filled('id_orden')) {
+                    $orden = OrdenCompra::lockForUpdate()->find($request->id_orden);
 
-                $lineas[] = [
-                    'id_producto'        => $d['id_producto'],
-                    'nombre_producto'    => $producto->nombre_producto,
-                    'precio_compra'      => $d['precio_compra'],
-                    'cantidad_facturada' => $d['cantidad_facturada'],
-                    'total_linea'        => $totalLinea,
-                    'ingresado'          => false,
-                ];
-            }
+                    if ($orden->estado !== 'abierta') {
+                        abort(422, "La orden {$orden->numero_orden} está {$orden->estado}.");
+                    }
+                    if ((int) $orden->id_proveedor !== (int) $request->id_proveedor || (int) $orden->id_almacen !== $idAlmacen) {
+                        abort(422, 'La orden es de otro proveedor o de otro almacén.');
+                    }
+                    if ($existente = $orden->facturaVigente()->first()) {
+                        abort(422, "La orden {$orden->numero_orden} ya tiene la factura {$existente->numero_factura}.");
+                    }
+                }
 
-            $factura = Factura::create([
-                'numero_factura' => $request->numero_factura,
-                'id_orden'       => $request->id_orden,
-                'id_proveedor'   => $request->id_proveedor,
-                'id_almacen'     => $request->id_almacen,
-                'id_usuario'     => $request->user()->id_usuario,
-                'fecha_factura'  => $request->fecha_factura,
-                'tipo_compra'    => $request->filled('id_orden') ? 'con_orden' : 'directa',
-                'subtotal'       => round($subtotal, 2),
-                'total'          => round($subtotal, 2),
-                'estado'         => 'registrada',
-                'observaciones'  => $request->observaciones,
-            ]);
+                if ($this->numeroRepetido((int) $request->id_proveedor, $numero)) {
+                    abort(422, 'Ya hay una factura con ese número para este proveedor.');
+                }
 
-            $factura->detalles()->createMany($lineas);
+                return Factura::create([
+                    'numero_factura' => $numero,
+                    'id_orden' => $request->id_orden,
+                    'id_proveedor' => $request->id_proveedor,
+                    'id_almacen' => $idAlmacen,
+                    'id_usuario' => $request->user()->id_usuario,
+                    'fecha_factura' => $request->fecha_factura,
+                    'tipo_compra' => $request->filled('id_orden') ? 'con_orden' : 'directa',
+                    'subtotal' => 0,
+                    'total' => 0,
+                    'estado' => 'registrada',
+                    'observaciones' => $request->observaciones,
+                ]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            // Otra persona registró la misma factura (o la misma orden) en ese instante
+            return response()->json(['message' => 'Esa factura u orden acaba de ser registrada por otra persona.'], 422);
+        }
 
-            return $factura;
-        });
-
-        return response()->json($factura->load(['detalles', 'proveedor', 'almacen', 'orden']), 201);
+        return response()->json($this->cargarDetalle($factura->id_factura), 201);
     }
 
-    // PUT /facturas/{id}: editar datos generales (los productos se editan aparte)
+    // PUT /facturas/{id}: datos generales de una factura registrada
     public function update(Request $request, int $id): JsonResponse
     {
-        $factura = Factura::find($id);
-        if (!$factura) {
-            return response()->json(['message' => 'Factura no encontrada'], 404);
-        }
-
-        $this->autorizarAlmacen($request, $factura->id_almacen);
-
-        if ($factura->estado === 'procesada') {
-            return response()->json(['message' => 'No se puede editar una factura ya procesada en inventario.'], 422);
-        }
-
         $validator = Validator::make($request->all(), [
-            'numero_factura' => 'sometimes|string|max:60',
-            'fecha_factura'  => 'sometimes|date',
-            'observaciones'  => 'nullable|string|max:300',
+            'numero_factura' => 'sometimes|required|string|max:60',
+            'fecha_factura' => 'sometimes|required|date|before_or_equal:today',
+            'observaciones' => 'nullable|string|max:300',
         ]);
 
         if ($validator->fails()) {
             return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
         }
 
-        $factura->update($validator->validated());
-        return response()->json($factura->fresh(['detalles', 'proveedor', 'almacen']));
+        try {
+            return $this->conFacturaRegistrada($request, $id, function (Factura $factura) use ($validator) {
+                $datos = $validator->validated();
+
+                if (isset($datos['numero_factura'])) {
+                    $datos['numero_factura'] = trim($datos['numero_factura']);
+                    if ($this->numeroRepetido($factura->id_proveedor, $datos['numero_factura'], $factura->id_factura)) {
+                        return response()->json(['message' => 'Ya hay una factura con ese número para este proveedor.'], 422);
+                    }
+                }
+
+                $factura->update($datos);
+
+                return response()->json($this->cargarDetalle($factura->id_factura));
+            });
+        } catch (UniqueConstraintViolationException) {
+            return response()->json(['message' => 'Ya hay una factura con ese número para este proveedor.'], 422);
+        }
     }
 
-    // DELETE /facturas/{id}: eliminación TOTAL de la factura
-    public function destroy(Request $request, int $id): JsonResponse
+    // POST /facturas/{id}/anular: solo registradas (lo procesado ya movió el inventario)
+    public function anular(Request $request, int $id): JsonResponse
     {
-        $factura = Factura::find($id);
-        if (!$factura) {
-            return response()->json(['message' => 'Factura no encontrada'], 404);
-        }
+        $request->validate(
+            ['motivo' => 'required|string|min:5|max:300'],
+            ['motivo.required' => 'Indica por qué se anula la factura.', 'motivo.min' => 'El motivo debe tener al menos 5 caracteres.'],
+        );
 
-        $this->autorizarAlmacen($request, $factura->id_almacen);
+        return $this->conFacturaRegistrada($request, $id, function (Factura $factura) use ($request) {
+            $factura->update([
+                'estado' => 'anulada',
+                'id_usuario_anula' => $request->user()->id_usuario,
+                'motivo_anulacion' => trim($request->motivo),
+                'fecha_anulacion' => now(),
+            ]);
 
-        if ($factura->estado === 'procesada') {
-            return response()->json(['message' => 'No se puede eliminar una factura ya procesada en inventario. Debe anularse por Novedades.'], 422);
-        }
-
-        $factura->detalles()->delete();
-        $factura->delete();
-        return response()->json(['message' => 'Factura eliminada correctamente']);
+            return response()->json($this->cargarDetalle($factura->id_factura));
+        });
     }
 
-    // PUT /facturas/{id}/detalles/{idDetalle}: editar UN producto de la factura
+    /**
+     * POST /facturas/{id}/detalles: agrega un producto o cambia su cantidad.
+     * Por id_producto o por cod_producto (lector). Con sumar=true la cantidad se suma a lo que ya
+     * había (cada lectura del lector); si no, la reemplaza. El precio, si no llega, es el del renglón,
+     * el cotizado en la orden o el costo de referencia del producto, en ese orden.
+     */
+    public function guardarDetalle(Request $request, int $id): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'id_producto' => 'required_without:cod_producto|nullable|integer',
+            'cod_producto' => 'required_without:id_producto|nullable|string|max:50',
+            'cantidad_facturada' => 'required|numeric|min:0.01|max:9999999',
+            'precio_compra' => 'nullable|numeric|min:0|max:999999999',
+            'sumar' => 'boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
+        }
+
+        return $this->conFacturaRegistrada($request, $id, function (Factura $factura) use ($request) {
+            $producto = Producto::query()
+                ->when($request->filled('id_producto'),
+                    fn ($q) => $q->where('id_producto', $request->id_producto),
+                    fn ($q) => $q->where('cod_producto', trim($request->cod_producto)))
+                ->first();
+
+            if (! $producto) {
+                return response()->json(['message' => 'No hay un producto con ese código.'], 422);
+            }
+            if (! $producto->estado) {
+                return response()->json(['message' => "«{$producto->nombre_producto}» está inactivo."], 422);
+            }
+            if ((int) $producto->id_proveedor !== (int) $factura->id_proveedor) {
+                return response()->json(['message' => "«{$producto->nombre_producto}» no es de este proveedor."], 422);
+            }
+
+            $detalle = $factura->detalles()->where('id_producto', $producto->id_producto)->first();
+            $cantidad = round((float) $request->cantidad_facturada, 2);
+
+            if ($detalle && $request->boolean('sumar')) {
+                $cantidad = Inventario::sumar((float) $detalle->cantidad_facturada, $cantidad);
+            }
+            if ($cantidad > 9999999) {
+                return response()->json(['message' => 'La cantidad es demasiado grande.'], 422);
+            }
+
+            $precio = $request->filled('precio_compra')
+                ? round((float) $request->precio_compra, 2)
+                : ($detalle ? (float) $detalle->precio_compra : $this->precioSugerido($factura, $producto));
+
+            $valores = [
+                'precio_compra' => $precio,
+                'cantidad_facturada' => $cantidad,
+                'total_linea' => ComparadorCompra::totalLinea($precio, $cantidad),
+            ];
+
+            $agregado = ! $detalle;
+            $detalle = $detalle
+                ? tap($detalle)->update($valores)
+                : $factura->detalles()->create($valores + [
+                    'id_producto' => $producto->id_producto,
+                    'nombre_producto' => $producto->nombre_producto,
+                    'ingresado' => false,
+                ]);
+
+            $this->recalcularTotales($factura);
+
+            return response()->json($this->respuestaDetalle($factura, $detalle, $producto) + ['agregado' => $agregado], $agregado ? 201 : 200);
+        });
+    }
+
+    // PUT /facturas/{id}/detalles/{idDetalle}: precio o cantidad de un renglón
     public function actualizarDetalle(Request $request, int $id, int $idDetalle): JsonResponse
     {
-        $factura = Factura::find($id);
-        if (!$factura || $factura->estado === 'procesada') {
-            return response()->json(['message' => 'Factura no encontrada o ya procesada.'], 422);
-        }
-
-        $this->autorizarAlmacen($request, $factura->id_almacen);
-
-        $detalle = $factura->detalles()->find($idDetalle);
-        if (!$detalle) {
-            return response()->json(['message' => 'Producto no encontrado en esta factura.'], 404);
-        }
-
         $validator = Validator::make($request->all(), [
-            'precio_compra'      => 'sometimes|numeric|min:0',
-            'cantidad_facturada' => 'sometimes|numeric|min:0.01',
+            'precio_compra' => 'sometimes|required|numeric|min:0|max:999999999',
+            'cantidad_facturada' => 'sometimes|required|numeric|min:0.01|max:9999999',
         ]);
 
         if ($validator->fails()) {
             return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
         }
 
-        $precio = $request->precio_compra ?? $detalle->precio_compra;
-        $cantidad = $request->cantidad_facturada ?? $detalle->cantidad_facturada;
+        return $this->conFacturaRegistrada($request, $id, function (Factura $factura) use ($request, $idDetalle) {
+            $detalle = $factura->detalles()->find($idDetalle);
+            if (! $detalle) {
+                return response()->json(['message' => 'Ese producto no está en la factura.'], 404);
+            }
 
-        $detalle->update([
-            'precio_compra'      => $precio,
-            'cantidad_facturada' => $cantidad,
-            'total_linea'        => round($precio * $cantidad, 2),
-        ]);
+            $precio = $request->has('precio_compra') ? round((float) $request->precio_compra, 2) : (float) $detalle->precio_compra;
+            $cantidad = $request->has('cantidad_facturada') ? round((float) $request->cantidad_facturada, 2) : (float) $detalle->cantidad_facturada;
 
-        $this->recalcularTotales($factura);
+            $detalle->update([
+                'precio_compra' => $precio,
+                'cantidad_facturada' => $cantidad,
+                'total_linea' => ComparadorCompra::totalLinea($precio, $cantidad),
+            ]);
 
-        return response()->json($detalle);
+            $this->recalcularTotales($factura);
+
+            return response()->json($this->respuestaDetalle($factura, $detalle));
+        });
     }
 
-    // DELETE /facturas/{id}/detalles/{idDetalle}: eliminar UN producto de la factura
+    // DELETE /facturas/{id}/detalles/{idDetalle}: quitar un producto de una factura registrada
     public function eliminarDetalle(Request $request, int $id, int $idDetalle): JsonResponse
     {
-        $factura = Factura::find($id);
-        if (!$factura || $factura->estado === 'procesada') {
-            return response()->json(['message' => 'Factura no encontrada o ya procesada.'], 422);
-        }
-
-        $this->autorizarAlmacen($request, $factura->id_almacen);
-
-        $detalle = $factura->detalles()->find($idDetalle);
-        if (!$detalle) {
-            return response()->json(['message' => 'Producto no encontrado en esta factura.'], 404);
-        }
-
-        if ($factura->detalles()->count() <= 1) {
-            return response()->json(['message' => 'No se puede eliminar el único producto de la factura; elimina la factura completa en su lugar.'], 422);
-        }
-
-        $detalle->delete();
-        $this->recalcularTotales($factura);
-
-        return response()->json(['message' => 'Producto eliminado de la factura']);
-    }
-
-    // POST /facturas/{id}/detalles: agregar un producto (ej. tras escanear con el lector:
-    // el frontend resuelve el id_producto con GET productos/codigo/{cod} y lo envía aquí)
-    public function agregarDetalle(Request $request, int $id): JsonResponse
-    {
-        $factura = Factura::find($id);
-        if (!$factura || $factura->estado === 'procesada') {
-            return response()->json(['message' => 'Factura no encontrada o ya procesada.'], 422);
-        }
-
-        $this->autorizarAlmacen($request, $factura->id_almacen);
-
-        $validator = Validator::make($request->all(), [
-            'id_producto'        => 'required|integer|exists:productos,id_producto',
-            'precio_compra'      => 'required|numeric|min:0',
-            'cantidad_facturada' => 'required|numeric|min:0.01',
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
-        }
-
-        $producto = Producto::find($request->id_producto);
-        $totalLinea = round($request->precio_compra * $request->cantidad_facturada, 2);
-
-        $detalle = $factura->detalles()->create([
-            'id_producto'        => $request->id_producto,
-            'nombre_producto'    => $producto->nombre_producto,
-            'precio_compra'      => $request->precio_compra,
-            'cantidad_facturada' => $request->cantidad_facturada,
-            'total_linea'        => $totalLinea,
-            'ingresado'          => false,
-        ]);
-
-        $this->recalcularTotales($factura);
-
-        return response()->json($detalle, 201);
-    }
-
-    // GET /facturas/{id}/comparativo: solo tiene sentido si tipo_compra = con_orden
-    public function comparativo(Request $request, int $id): JsonResponse
-    {
-        $factura = Factura::with('detalles.producto')->find($id);
-        if (!$factura) {
-            return response()->json(['message' => 'Factura no encontrada'], 404);
-        }
-
-        $this->autorizarAlmacen($request, $factura->id_almacen);
-
-        if ($factura->tipo_compra !== 'con_orden') {
-            return response()->json(['message' => 'Esta factura es de compra directa, no tiene orden para comparar.'], 422);
-        }
-
-        $orden = $factura->orden()->with('detalles')->first();
-        $pedidoPorProducto = $orden->detalles->keyBy('id_producto');
-        $facturadoPorProducto = $factura->detalles->keyBy('id_producto');
-
-        $coincidentes = [];
-        $sobrantes = [];
-        $faltantes = [];
-
-        foreach ($facturadoPorProducto as $idProducto => $detFactura) {
-            $pedida = $pedidoPorProducto->get($idProducto)?->cantidad_pedida ?? 0;
-            $facturada = $detFactura->cantidad_facturada;
-            $coincide = min($facturada, $pedida);
-
-            if ($coincide > 0) {
-                $coincidentes[] = ['id_producto' => $idProducto, 'nombre_producto' => $detFactura->nombre_producto, 'cantidad' => $coincide];
-            }
-            if ($facturada > $pedida) {
-                $sobrantes[] = ['id_producto' => $idProducto, 'nombre_producto' => $detFactura->nombre_producto, 'cantidad' => $facturada - $pedida];
-            }
-        }
-
-        foreach ($pedidoPorProducto as $idProducto => $detOrden) {
-            $facturada = $facturadoPorProducto->get($idProducto)?->cantidad_facturada ?? 0;
-            if ($facturada < $detOrden->cantidad_pedida) {
-                $faltantes[] = ['id_producto' => $idProducto, 'nombre_producto' => $detOrden->nombre_producto, 'cantidad' => $detOrden->cantidad_pedida - $facturada];
-            }
-        }
-
-        return response()->json(compact('coincidentes', 'sobrantes', 'faltantes'));
-    }
-
-    // POST /facturas/{id}/procesar: el corazón del módulo de Compra.
-    // Ingresa al inventario lo que corresponde y genera las novedades.
-    public function procesar(Request $request, int $id): JsonResponse
-    {
-        $factura = Factura::with('detalles')->find($id);
-        if (!$factura) {
-            return response()->json(['message' => 'Factura no encontrada'], 404);
-        }
-
-        $this->autorizarAlmacen($request, $factura->id_almacen);
-
-        if (!in_array($factura->estado, ['registrada', 'comparada'])) {
-            return response()->json(['message' => 'Esta factura ya fue procesada o está anulada.'], 422);
-        }
-
-        DB::transaction(function () use ($factura, $request) {
-            $usuarioId = $request->user()->id_usuario;
-
-            if ($factura->tipo_compra === 'directa') {
-                // Compra directa: se ingresa TODO lo facturado, sin comparación.
-                foreach ($factura->detalles as $detalle) {
-                    $this->ingresarAInventario($factura, $detalle->id_producto, $detalle->cantidad_facturada, $usuarioId);
-                    $detalle->update(['ingresado' => true]);
-                }
-
-            } else {
-                // Con orden: solo se ingresa lo que coincide; el resto genera novedad.
-                $orden = $factura->orden()->with('detalles')->first();
-                $pedidoPorProducto = $orden->detalles->keyBy('id_producto');
-                $facturadoPorProducto = $factura->detalles->keyBy('id_producto');
-
-                foreach ($factura->detalles as $detalle) {
-                    $pedida = $pedidoPorProducto->get($detalle->id_producto)?->cantidad_pedida ?? 0;
-                    $coincide = min($detalle->cantidad_facturada, $pedida);
-
-                    if ($coincide > 0) {
-                        $this->ingresarAInventario($factura, $detalle->id_producto, $coincide, $usuarioId);
-                    }
-
-                    if ($detalle->cantidad_facturada > $pedida) {
-                        Novedad::create([
-                            'id_factura'        => $factura->id_factura,
-                            'id_orden'          => $orden->id_orden,
-                            'id_producto'       => $detalle->id_producto,
-                            'tipo'              => 'sobrante',
-                            'cantidad'          => $detalle->cantidad_facturada - $pedida,
-                            'id_usuario_genera' => $usuarioId,
-                        ]);
-                    }
-
-                    $detalle->update(['ingresado' => true]);
-                }
-
-                foreach ($orden->detalles as $detOrden) {
-                    $facturada = $facturadoPorProducto->get($detOrden->id_producto)?->cantidad_facturada ?? 0;
-                    if ($facturada < $detOrden->cantidad_pedida) {
-                        Novedad::create([
-                            'id_factura'        => $factura->id_factura,
-                            'id_orden'          => $orden->id_orden,
-                            'id_producto'       => $detOrden->id_producto,
-                            'tipo'              => 'faltante',
-                            'cantidad'          => $detOrden->cantidad_pedida - $facturada,
-                            'id_usuario_genera' => $usuarioId,
-                        ]);
-                    }
-                }
-
-                $orden->update(['estado' => 'cerrada']);
+        return $this->conFacturaRegistrada($request, $id, function (Factura $factura) use ($idDetalle) {
+            $detalle = $factura->detalles()->find($idDetalle);
+            if (! $detalle) {
+                return response()->json(['message' => 'Ese producto no está en la factura.'], 404);
             }
 
-            $factura->update(['estado' => 'procesada']);
+            $detalle->delete();
+            $this->recalcularTotales($factura);
+
+            return response()->json(['message' => 'Producto quitado de la factura.', 'factura' => $factura->only(['subtotal', 'total'])]);
         });
-
-        return response()->json($factura->fresh(['detalles', 'orden']));
     }
 
-    private function ingresarAInventario(Factura $factura, int $idProducto, float $cantidad, int $idUsuario): void
+    /**
+     * POST /facturas/{id}/copiar-orden: trae los productos de la orden que aún no están en la factura,
+     * con lo pedido y el precio cotizado, para corregirlos después según lo que dice la factura física.
+     */
+    public function copiarOrden(Request $request, int $id): JsonResponse
     {
-        $stock = InventarioAlmacen::firstOrCreate(
-            ['id_almacen' => $factura->id_almacen, 'id_producto' => $idProducto],
-            ['stock_actual' => 0, 'stock_minimo' => 0]
-        );
-        $stock = InventarioAlmacen::where('id', $stock->id)->lockForUpdate()->first();
+        return $this->conFacturaRegistrada($request, $id, function (Factura $factura) {
+            if (! $factura->id_orden) {
+                return response()->json(['message' => 'Esta factura es de compra directa; no tiene orden.'], 422);
+            }
 
-        $anterior = $stock->stock_actual;
-        $nuevo = $anterior + $cantidad;
-        $stock->update(['stock_actual' => $nuevo]);
+            $yaEstan = $factura->detalles()->pluck('id_producto')->all();
+            $nuevos = $factura->orden->detalles()->whereNotIn('id_producto', $yaEstan)->get();
 
-        InventarioMovimiento::create([
-            'id_almacen'     => $factura->id_almacen,
-            'id_producto'    => $idProducto,
-            'tipo'           => 'entrada',
-            'cantidad'       => $cantidad,
-            'stock_anterior' => $anterior,
-            'stock_nuevo'    => $nuevo,
-            'referencia'     => 'FAC-' . $factura->id_factura,
-            'nota'           => 'Ingreso por factura ' . $factura->numero_factura,
-            'id_usuario'     => $idUsuario,
-        ]);
+            foreach ($nuevos as $d) {
+                $factura->detalles()->create([
+                    'id_producto' => $d->id_producto,
+                    'nombre_producto' => $d->nombre_producto,
+                    'precio_compra' => $d->precio_cotizado,
+                    'cantidad_facturada' => $d->cantidad_pedida,
+                    'total_linea' => ComparadorCompra::totalLinea((float) $d->precio_cotizado, (float) $d->cantidad_pedida),
+                    'ingresado' => false,
+                ]);
+            }
+
+            $this->recalcularTotales($factura);
+
+            return response()->json(['copiados' => $nuevos->count()] + $this->cargarDetalle($factura->id_factura)->toArray());
+        });
+    }
+
+    // ── Apoyo ────────────────────────────────────────────────────────
+
+    private function cargarDetalle(int $id): Factura
+    {
+        $factura = Factura::with([
+            'detalles' => fn ($q) => $q->orderBy('id_detalle'),
+            'detalles.producto:id_producto,cod_producto,tam_producto',
+            'proveedor:id_proveedor,nombre_proveedor,nit',
+            'almacen:id_almacen,nombre',
+            'orden:id_orden,numero_orden,estado,fecha_orden,total',
+            'usuario:id_usuario,nombre',
+            'proceso:id_usuario,nombre',
+            'anulo:id_usuario,nombre',
+        ])->withCount('novedades')->find($id);
+
+        abort_if(! $factura, 404, 'Factura no encontrada.');
+
+        return $factura;
+    }
+
+    /**
+     * Bloquea la factura, comprueba el almacén y que siga registrada, y ejecuta la acción en la misma
+     * transacción. Así no se puede editar una factura mientras otra persona la procesa.
+     */
+    private function conFacturaRegistrada(Request $request, int $id, callable $accion): JsonResponse
+    {
+        return DB::transaction(function () use ($request, $id, $accion) {
+            $factura = Factura::lockForUpdate()->find($id);
+            abort_if(! $factura, 404, 'Factura no encontrada.');
+            $this->autorizarAlmacen($request, $factura->id_almacen);
+
+            if ($factura->estado !== 'registrada') {
+                return response()->json(['message' => "La factura está {$factura->estado}; ya no se puede cambiar."], 422);
+            }
+
+            return $accion($factura);
+        });
+    }
+
+    private function numeroRepetido(int $idProveedor, string $numero, ?int $excepto = null): bool
+    {
+        return Factura::where('id_proveedor', $idProveedor)
+            ->whereRaw('lower(numero_factura) = lower(?)', [$numero])
+            ->where('estado', '<>', 'anulada')
+            ->when($excepto, fn ($q) => $q->where('id_factura', '<>', $excepto))
+            ->exists();
+    }
+
+    private function precioSugerido(Factura $factura, Producto $producto): float
+    {
+        if ($factura->id_orden) {
+            $cotizado = DB::table('detalle_orden_compra')
+                ->where('id_orden', $factura->id_orden)
+                ->where('id_producto', $producto->id_producto)
+                ->value('precio_cotizado');
+
+            if ($cotizado !== null) {
+                return (float) $cotizado;
+            }
+        }
+
+        return round(CalculadoraPrecio::costoNeto($producto->toArray()), 2);
     }
 
     private function recalcularTotales(Factura $factura): void
     {
-        $subtotal = $factura->detalles()->sum('total_linea');
-        $factura->update(['subtotal' => $subtotal, 'total' => $subtotal]);
+        $total = round((float) $factura->detalles()->sum('total_linea'), 2);
+        $factura->update(['subtotal' => $total, 'total' => $total]);
+    }
+
+    private function respuestaDetalle(Factura $factura, DetalleFactura $detalle, ?Producto $producto = null): array
+    {
+        $producto ??= $detalle->producto;
+
+        return $detalle->toArray() + [
+            'cod_producto' => $producto?->cod_producto,
+            'tam_producto' => $producto?->tam_producto,
+            'factura' => $factura->only(['subtotal', 'total']),
+        ];
     }
 }

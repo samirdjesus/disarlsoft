@@ -3,12 +3,12 @@ import { computed, ref } from 'vue'
 import { mensajeError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { useCatalogosStore } from '@/stores/catalogos'
-import { useAvisos } from '@/composables/useAvisos.js'
+import { useAvisos } from '@/composables/useAvisos'
 import { useListado } from '@/composables/useListado'
 import ModalDialog from '@/components/ui/ModalDialog.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
-import ProveedorFormModal from '../../modules/proveedores/ProveedorFormModal.vue/index.js'
-import { actualizarProveedor } from './api.js'
+import ProveedorFormModal from './ProveedorFormModal.vue'
+import { actualizarProveedor } from './api'
 
 const auth = useAuthStore()
 const catalogos = useCatalogosStore()

@@ -2,12 +2,12 @@
 import { computed, ref } from 'vue'
 import { mensajeError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
-import { useAvisos } from '@/composables/useAvisos.js'
+import { useAvisos } from '@/composables/useAvisos'
 import { useListado } from '@/composables/useListado'
 import ModalDialog from '@/components/ui/ModalDialog.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import ClienteFormModal from './ClienteFormModal.vue'
-import { actualizarCliente } from '../../modules/proveedores/api.js'
+import { actualizarCliente } from './api'
 
 const auth = useAuthStore()
 const { aviso, errorAccion, avisar } = useAvisos()

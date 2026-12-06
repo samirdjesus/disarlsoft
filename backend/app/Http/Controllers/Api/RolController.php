@@ -4,9 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Modulo;
+use App\Models\Permiso;
 use App\Models\RolUsuario;
-use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
@@ -22,14 +23,14 @@ class RolController extends Controller
     public function show(int $id): JsonResponse
     {
         $rol = RolUsuario::with('permisos')->find($id);
-        if (!$rol) {
+        if (! $rol) {
             return response()->json(['message' => 'Rol no encontrado'], 404);
         }
 
         return response()->json([
-            'id_rol'      => $rol->id_rol,
-            'codigo'      => $rol->codigo,
-            'nombre'      => $rol->nombre,
+            'id_rol' => $rol->id_rol,
+            'codigo' => $rol->codigo,
+            'nombre' => $rol->nombre,
             'descripcion' => $rol->descripcion,
             'id_permisos' => $rol->permisos->pluck('id_permiso'),
         ]);
@@ -46,11 +47,11 @@ class RolController extends Controller
 
         $catalogo = $modulos->groupBy('grupo')->map(fn ($items) => $items->map(fn ($m) => [
             'id_modulo' => $m->id_modulo,
-            'codigo'    => $m->codigo,
-            'nombre'    => $m->nombre,
-            'permisos'  => $m->permisos->map(fn ($p) => [
+            'codigo' => $m->codigo,
+            'nombre' => $m->nombre,
+            'permisos' => $m->permisos->map(fn ($p) => [
                 'id_permiso' => $p->id_permiso,
-                'accion'     => $p->accion,
+                'accion' => $p->accion,
             ])->values(),
         ])->values());
 
@@ -59,8 +60,9 @@ class RolController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $request->merge(['nombre' => trim((string) $request->nombre)]);
         $validator = Validator::make($request->all(), [
-            'nombre'      => 'required|string|max:60|unique:rolusuario,nombre',
+            'nombre' => 'required|string|min:3|max:60|unique:rolusuario,nombre',
             'descripcion' => 'nullable|string|max:200',
         ]);
 
@@ -74,12 +76,12 @@ class RolController extends Controller
         $codigo = $base;
         $i = 2;
         while (RolUsuario::where('codigo', $codigo)->exists()) {
-            $codigo = $base . '_' . $i++;
+            $codigo = $base.'_'.$i++;
         }
 
         $rol = RolUsuario::create([
-            'codigo'      => $codigo,
-            'nombre'      => $request->nombre,
+            'codigo' => $codigo,
+            'nombre' => $request->nombre,
             'descripcion' => $request->descripcion,
         ]);
 
@@ -89,12 +91,12 @@ class RolController extends Controller
     public function update(Request $request, int $id): JsonResponse
     {
         $rol = RolUsuario::find($id);
-        if (!$rol) {
+        if (! $rol) {
             return response()->json(['message' => 'Rol no encontrado'], 404);
         }
 
         $validator = Validator::make($request->all(), [
-            'nombre'      => 'sometimes|string|max:60|unique:rolusuario,nombre,' . $id . ',id_rol',
+            'nombre' => 'sometimes|string|max:60|unique:rolusuario,nombre,'.$id.',id_rol',
             'descripcion' => 'nullable|string|max:200',
         ]);
 
@@ -103,13 +105,14 @@ class RolController extends Controller
         }
 
         $rol->update($validator->validated());
+
         return response()->json($rol);
     }
 
     public function destroy(int $id): JsonResponse
     {
         $rol = RolUsuario::find($id);
-        if (!$rol) {
+        if (! $rol) {
             return response()->json(['message' => 'Rol no encontrado'], 404);
         }
         if ($rol->codigo === 'admin') {
@@ -121,6 +124,7 @@ class RolController extends Controller
         }
 
         $rol->delete(); // rol_permiso se limpia solo (cascadeOnDelete)
+
         return response()->json(['message' => 'Rol eliminado correctamente']);
     }
 
@@ -130,15 +134,12 @@ class RolController extends Controller
         // Solo un administrador puede repartir permisos. Sin esta guarda,
         // alguien con permiso "usuarios/editar" podría darse a sí mismo
         // (vía su rol) acceso a cualquier otro módulo.
-     
-
-       
-        if (!$request->user()->esAdmin()) {
+        if (! $request->user()->esAdmin()) {
             return response()->json(['message' => 'Solo un administrador puede asignar permisos.'], 403);
         }
 
         $rol = RolUsuario::find($id);
-        if (!$rol) {
+        if (! $rol) {
             return response()->json(['message' => 'Rol no encontrado'], 404);
         }
         if ($rol->codigo === 'admin') {
@@ -146,7 +147,7 @@ class RolController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'id_permisos'   => 'present|array',
+            'id_permisos' => 'present|array',
             'id_permisos.*' => 'integer|exists:permisos,id_permiso',
         ]);
 
@@ -154,10 +155,14 @@ class RolController extends Controller
             return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
         }
 
-        $rol->permisos()->sync($request->id_permisos);
+        // Una acción sin "ver" no sirve (el menú no muestra la pantalla): se agrega el "ver" de su módulo
+        $elegidos = Permiso::whereIn('id_permiso', $request->id_permisos)->get(['id_permiso', 'id_modulo']);
+        $ver = Permiso::whereIn('id_modulo', $elegidos->pluck('id_modulo')->unique())->where('accion', 'ver')->pluck('id_permiso');
+
+        $rol->permisos()->sync($elegidos->pluck('id_permiso')->merge($ver)->unique()->values()->all());
 
         return response()->json([
-            'message'     => 'Permisos actualizados',
+            'message' => 'Permisos actualizados',
             'id_permisos' => $rol->permisos()->pluck('permisos.id_permiso'),
         ]);
     }

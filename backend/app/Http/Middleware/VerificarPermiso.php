@@ -14,11 +14,15 @@ class VerificarPermiso
         /** @var Usuario|null $usuario */
         $usuario = Auth::guard('api')->user();
 
-        if (!$usuario) {
+        if (! $usuario) {
             return response()->json(['message' => 'No autenticado'], 401);
         }
 
-        if (!$usuario->tienePermiso($modulo, $accion)) {
+        // "modulo_a|modulo_b": basta con tener la acción en cualquiera de ellos
+        $modulos = explode('|', $modulo);
+        $autorizado = collect($modulos)->contains(fn ($m) => $usuario->tienePermiso($m, $accion));
+
+        if (! $autorizado) {
             return response()->json([
                 'message' => "No autorizado. Se requiere permiso de '{$accion}' en el módulo '{$modulo}'.",
             ], 403);

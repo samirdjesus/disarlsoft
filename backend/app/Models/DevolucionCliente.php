@@ -4,23 +4,51 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * Devolución de un cliente, ligada a una venta. Los valores los calcula el servidor
+ * (App\Services\DevolucionCliente). Sus movimientos llevan la referencia DEVCLI-<id>.
+ */
 class DevolucionCliente extends Model
 {
     protected $table = 'devoluciones_cliente';
+
     protected $primaryKey = 'id_devolucion';
 
     protected $fillable = [
-        'id_venta', 'id_venta_detalle', 'id_producto', 'id_almacen',
-        'cantidad_devuelta', 'valor_devuelto', 'tipo_compensacion',
-        'id_producto_cambio', 'cantidad_cambio', 'valor_producto_cambio',
-        'valor_dinero_entregado', 'id_usuario', 'fecha_devolucion', 'observaciones',
+        'id_venta', 'id_almacen', 'tipo_compensacion', 'valor_devuelto', 'valor_cambio',
+        'valor_dinero_entregado', 'valor_cobrado', 'id_usuario', 'fecha_devolucion', 'observaciones',
     ];
 
-    protected $casts = ['fecha_devolucion' => 'date'];
+    protected $casts = [
+        'fecha_devolucion' => 'date:Y-m-d',
+        'valor_devuelto' => 'decimal:2',
+        'valor_cambio' => 'decimal:2',
+        'valor_dinero_entregado' => 'decimal:2',
+        'valor_cobrado' => 'decimal:2',
+    ];
 
-    public function venta()          { return $this->belongsTo(VentaCabecera::class, 'id_venta', 'id_venta'); }
-    public function ventaDetalle()   { return $this->belongsTo(VentaDetalle::class, 'id_venta_detalle', 'id_detalle'); }
-    public function producto()       { return $this->belongsTo(Producto::class, 'id_producto', 'id_producto'); }
-    public function productoCambio() { return $this->belongsTo(Producto::class, 'id_producto_cambio', 'id_producto'); }
-    public function usuario()        { return $this->belongsTo(Usuario::class, 'id_usuario', 'id_usuario'); }
+    public function detalles()
+    {
+        return $this->hasMany(DevolucionClienteDetalle::class, 'id_devolucion', 'id_devolucion');
+    }
+
+    public function cambios()
+    {
+        return $this->hasMany(DevolucionClienteCambio::class, 'id_devolucion', 'id_devolucion');
+    }
+
+    public function venta()
+    {
+        return $this->belongsTo(VentaCabecera::class, 'id_venta', 'id_venta');
+    }
+
+    public function almacen()
+    {
+        return $this->belongsTo(Almacen::class, 'id_almacen', 'id_almacen');
+    }
+
+    public function usuario()
+    {
+        return $this->belongsTo(Usuario::class, 'id_usuario', 'id_usuario');
+    }
 }

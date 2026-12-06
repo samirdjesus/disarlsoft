@@ -6,83 +6,83 @@ use App\Http\Controllers\Controller;
 use App\Models\Almacen;
 use App\Models\OrdenCompra;
 use App\Models\Producto;
+use App\Models\Proveedor;
+use App\Services\ComparadorCompra;
 use Barryvdh\DomPDF\Facade\Pdf;
-use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Symfony\Component\HttpFoundation\Response;
 
+/**
+ * Órdenes de compra.
+ *
+ * - Se crean para un proveedor y un almacén, solo con productos activos de ese proveedor.
+ * - Los totales los calcula el servidor (precio cotizado × cantidad).
+ * - Mientras estén abiertas y sin factura, se pueden editar o anular (con motivo).
+ * - Se cierran al procesar su factura (RecepcionCompraController). Nada se borra.
+ */
 class OrdenCompraController extends Controller
 {
-    // Genera OC-{ALMACEN}-{YYYYMMDD}-{consecutivo}, reiniciado por almacén y por
-    // día. lockForUpdate evita que dos personas generen el mismo número.
-    private function generarNumeroOrden(int $idAlmacen): string
-    {
-        $almacen = Almacen::findOrFail($idAlmacen);
-        $codigo = strtoupper(substr(preg_replace('/[^a-zA-Z]/', '', $almacen->nombre) ?: 'ALM', 0, 3));
-        $fecha = now()->format('Ymd');
-        $prefijo = "OC-{$codigo}-{$fecha}-";
-
-        return DB::transaction(function () use ($prefijo, $idAlmacen) {
-            $ultimo = OrdenCompra::where('id_almacen', $idAlmacen)
-                ->where('numero_orden', 'like', "{$prefijo}%")
-                ->lockForUpdate()
-                ->orderByDesc('numero_orden')
-                ->first();
-
-            $siguiente = $ultimo ? ((int) substr($ultimo->numero_orden, -4)) + 1 : 1;
-
-            return $prefijo . str_pad((string) $siguiente, 4, '0', STR_PAD_LEFT);
-        });
-    }
-
-    // GET /proveedores/{id}/productos?id_almacen=X: para armar el carrito de la OC
-    public function productosPorProveedor(Request $request, int $idProveedor): JsonResponse
-    {
-        $idAlmacen = (int) $request->query('id_almacen', 0);
-
-        $productos = Producto::with('marca')
-            ->where('id_proveedor', $idProveedor)
-            ->where('estado', true)
-            ->get()
-            ->map(function (Producto $p) use ($idAlmacen) {
-                $stock = $idAlmacen ? (optional($p->stockEnAlmacen($idAlmacen))->stock_actual ?? 0) : 0;
-
-                return [
-                    'id_producto'     => $p->id_producto,
-                    'cod_producto'    => $p->cod_producto,
-                    'nombre_producto' => $p->nombre_producto,
-                    'tam_producto'    => $p->tam_producto,
-                    'marca'           => $p->marca?->nombre_marca,
-                    'precio_lista'    => (float) $p->precio_lista,
-                    'stock_actual'    => (float) $stock,
-                ];
-            })
-            ->values();
-
-        return response()->json($productos);
-    }
+    /** Clave del bloqueo de PostgreSQL que serializa el consecutivo de las órdenes. */
+    private const LLAVE_CONSECUTIVO = 41001;
 
     public function index(Request $request): JsonResponse
     {
-        $query = OrdenCompra::with(['proveedor', 'almacen', 'usuario']);
+        $validator = Validator::make($request->all(), [
+            'id_almacen' => 'nullable|integer',
+            'id_proveedor' => 'nullable|integer',
+            'estado' => 'nullable|in:abierta,cerrada,anulada',
+            'buscar' => 'nullable|string|max:60',
+            'fecha_desde' => 'nullable|date',
+            'fecha_hasta' => 'nullable|date',
+            'sin_factura' => 'nullable|boolean',
+        ]);
 
-        if ($request->filled('id_almacen'))   $query->where('id_almacen', $request->id_almacen);
-        if ($request->filled('id_proveedor')) $query->where('id_proveedor', $request->id_proveedor);
-        if ($request->filled('estado'))       $query->where('estado', $request->estado);
+        if ($validator->fails()) {
+            return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
+        }
+
+        $query = OrdenCompra::with([
+            'proveedor:id_proveedor,nombre_proveedor,nit',
+            'almacen:id_almacen,nombre',
+            'usuario:id_usuario,nombre',
+            'facturaVigente:id_factura,id_orden,numero_factura,estado',
+        ])->withCount('detalles');
+
+        if ($request->filled('id_almacen')) {
+            $query->where('id_almacen', $request->id_almacen);
+        }
+        if ($request->filled('id_proveedor')) {
+            $query->where('id_proveedor', $request->id_proveedor);
+        }
+        if ($request->filled('estado')) {
+            $query->where('estado', $request->estado);
+        }
+        if ($request->filled('fecha_desde')) {
+            $query->where('fecha_orden', '>=', $request->fecha_desde);
+        }
+        if ($request->filled('fecha_hasta')) {
+            $query->where('fecha_orden', '<=', $request->fecha_hasta);
+        }
+        if ($request->boolean('sin_factura')) {
+            $query->whereDoesntHave('facturaVigente');
+        }
+        if ($request->filled('buscar')) {
+            $query->where('numero_orden', 'ilike', '%'.addcslashes($request->buscar, '%_\\').'%');
+        }
 
         $this->limitarAlmacenes($query, $request);
 
-        return response()->json($query->orderByDesc('id_orden')->paginate($request->get('per_page', 20)));
+        $porPagina = max(1, min(100, (int) $request->get('per_page', 20)));
+
+        return response()->json($query->orderByDesc('id_orden')->paginate($porPagina));
     }
 
     public function show(Request $request, int $id): JsonResponse
     {
-        $orden = OrdenCompra::with(['detalles.producto', 'proveedor', 'almacen', 'usuario'])->find($id);
-        if (!$orden) {
-            return response()->json(['message' => 'Orden no encontrada'], 404);
-        }
-
+        $orden = $this->cargarDetalle($id);
         $this->autorizarAlmacen($request, $orden->id_almacen);
 
         return response()->json($orden);
@@ -90,51 +90,34 @@ class OrdenCompraController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), [
-            'id_almacen'                 => 'required|integer|exists:almacenes,id_almacen',
-            'id_proveedor'               => 'required|integer|exists:proveedores,id_proveedor',
-            'observaciones'              => 'nullable|string|max:300',
-            'detalles'                   => 'required|array|min:1',
-            'detalles.*.id_producto'     => 'required|integer|exists:productos,id_producto',
-            'detalles.*.precio_cotizado' => 'required|numeric|min:0',
-            'detalles.*.cantidad_pedida' => 'required|numeric|min:0.01',
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
+        $datos = $this->validar($request, nueva: true);
+        if ($datos instanceof JsonResponse) {
+            return $datos;
         }
 
-        $orden = DB::transaction(function () use ($request) {
-            $numeroOrden = $this->generarNumeroOrden($request->id_almacen);
+        $idAlmacen = (int) $datos['id_almacen'];
+        $this->autorizarAlmacen($request, $idAlmacen);
 
-            $subtotal = 0;
-            $lineas = [];
+        $proveedor = Proveedor::find($datos['id_proveedor']);
+        if (! $proveedor->activo) {
+            return response()->json(['message' => 'El proveedor está inactivo; no se le pueden hacer órdenes.'], 422);
+        }
 
-            foreach ($request->detalles as $d) {
-                $producto = Producto::find($d['id_producto']);
-                $totalLinea = round($d['precio_cotizado'] * $d['cantidad_pedida'], 2);
-                $subtotal += $totalLinea;
+        $lineas = $this->armarLineas($datos['detalles'], (int) $proveedor->id_proveedor);
+        if ($lineas instanceof JsonResponse) {
+            return $lineas;
+        }
 
-                $lineas[] = [
-                    'id_producto'     => $d['id_producto'],
-                    'nombre_producto' => $producto->nombre_producto,
-                    'precio_cotizado' => $d['precio_cotizado'],
-                    'cantidad_pedida' => $d['cantidad_pedida'],
-                    'subtotal_linea'  => $totalLinea,
-                    'total_linea'     => $totalLinea,
-                ];
-            }
-
+        $orden = DB::transaction(function () use ($request, $datos, $idAlmacen, $lineas) {
             $orden = OrdenCompra::create([
-                'numero_orden'  => $numeroOrden,
-                'id_almacen'    => $request->id_almacen,
-                'id_proveedor'  => $request->id_proveedor,
-                'id_usuario'    => $request->user()->id_usuario, // nunca del body
-                'fecha_orden'   => now()->toDateString(),
-                'subtotal'      => round($subtotal, 2),
-                'total'         => round($subtotal, 2),
-                'estado'        => 'abierta',
-                'observaciones' => $request->observaciones,
+                'numero_orden' => $this->siguienteNumero($idAlmacen),
+                'id_almacen' => $idAlmacen,
+                'id_proveedor' => $datos['id_proveedor'],
+                'id_usuario' => $request->user()->id_usuario, // del token, nunca del cuerpo
+                'fecha_orden' => now()->toDateString(),
+                'estado' => 'abierta',
+                'observaciones' => $datos['observaciones'] ?? null,
+                ...$this->totales($lineas),
             ]);
 
             $orden->detalles()->createMany($lineas);
@@ -142,29 +125,205 @@ class OrdenCompraController extends Controller
             return $orden;
         });
 
-        return response()->json($orden->load(['detalles', 'proveedor', 'almacen']), 201);
+        return response()->json($this->cargarDetalle($orden->id_orden), 201);
+    }
+
+    /** Reemplaza los productos y las observaciones de una orden abierta sin factura. */
+    public function update(Request $request, int $id): JsonResponse
+    {
+        $datos = $this->validar($request, nueva: false);
+        if ($datos instanceof JsonResponse) {
+            return $datos;
+        }
+
+        return DB::transaction(function () use ($request, $id, $datos) {
+            $orden = OrdenCompra::lockForUpdate()->find($id);
+            abort_if(! $orden, 404, 'Orden no encontrada.');
+            $this->autorizarAlmacen($request, $orden->id_almacen);
+
+            if ($error = $this->errorSiNoEditable($orden)) {
+                return $error;
+            }
+
+            $lineas = $this->armarLineas($datos['detalles'], (int) $orden->id_proveedor);
+            if ($lineas instanceof JsonResponse) {
+                return $lineas;
+            }
+
+            $orden->detalles()->delete();
+            $orden->detalles()->createMany($lineas);
+            $orden->update(['observaciones' => $datos['observaciones'] ?? null, ...$this->totales($lineas)]);
+
+            return response()->json($this->cargarDetalle($orden->id_orden));
+        });
     }
 
     public function anular(Request $request, int $id): JsonResponse
     {
-        $orden = OrdenCompra::find($id);
-        if (!$orden || $orden->estado !== 'abierta') {
-            return response()->json(['message' => 'Orden no encontrada o no está abierta.'], 422);
-        }
+        $request->validate(
+            ['motivo' => 'required|string|min:5|max:300'],
+            ['motivo.required' => 'Indica por qué se anula la orden.', 'motivo.min' => 'El motivo debe tener al menos 5 caracteres.'],
+        );
 
-        $this->autorizarAlmacen($request, $orden->id_almacen);
+        return DB::transaction(function () use ($request, $id) {
+            $orden = OrdenCompra::lockForUpdate()->find($id);
+            abort_if(! $orden, 404, 'Orden no encontrada.');
+            $this->autorizarAlmacen($request, $orden->id_almacen);
 
-        $orden->update(['estado' => 'anulada']);
-        return response()->json(['message' => 'Orden anulada correctamente']);
+            if ($error = $this->errorSiNoEditable($orden)) {
+                return $error;
+            }
+
+            $orden->update([
+                'estado' => 'anulada',
+                'id_usuario_anula' => $request->user()->id_usuario,
+                'motivo_anulacion' => trim($request->motivo),
+                'fecha_anulacion' => now(),
+            ]);
+
+            return response()->json($this->cargarDetalle($orden->id_orden));
+        });
     }
 
-    public function pdf(Request $request, int $id)
+    public function pdf(Request $request, int $id): Response
     {
-        $orden = OrdenCompra::with(['detalles', 'proveedor', 'almacen', 'usuario'])->findOrFail($id);
-
+        $orden = $this->cargarDetalle($id);
         $this->autorizarAlmacen($request, $orden->id_almacen);
 
-        $pdf = Pdf::loadView('pdf.orden_compra', ['orden' => $orden]);
-        return $pdf->stream("{$orden->numero_orden}.pdf");
+        $orden->load('proveedor');
+
+        return Pdf::loadView('pdf.orden_compra', ['orden' => $orden])
+            ->setPaper('letter')
+            ->stream("{$orden->numero_orden}.pdf");
+    }
+
+    // ── Apoyo ────────────────────────────────────────────────────────
+
+    private function cargarDetalle(int $id): OrdenCompra
+    {
+        $orden = OrdenCompra::with([
+            'detalles' => fn ($q) => $q->orderBy('id_detalle'),
+            'detalles.producto:id_producto,cod_producto,tam_producto',
+            'proveedor:id_proveedor,nombre_proveedor,nit,telefono,celular,correo,direccion,ciudad,contacto_nombre',
+            'almacen:id_almacen,nombre',
+            'usuario:id_usuario,nombre',
+            'anulo:id_usuario,nombre',
+            'facturaVigente:id_factura,id_orden,numero_factura,estado',
+        ])->find($id);
+
+        abort_if(! $orden, 404, 'Orden no encontrada.');
+
+        return $orden;
+    }
+
+    private function errorSiNoEditable(OrdenCompra $orden): ?JsonResponse
+    {
+        if ($orden->estado !== 'abierta') {
+            return response()->json(['message' => "La orden está {$orden->estado}; ya no se puede cambiar."], 422);
+        }
+
+        $factura = $orden->facturaVigente()->first();
+        if ($factura) {
+            return response()->json([
+                'message' => "La orden ya tiene la factura {$factura->numero_factura}. Para cambiarla, primero anula esa factura.",
+            ], 422);
+        }
+
+        return null;
+    }
+
+    /** @return array<string, mixed>|JsonResponse */
+    private function validar(Request $request, bool $nueva): array|JsonResponse
+    {
+        $reglas = [
+            'observaciones' => 'nullable|string|max:300',
+            'detalles' => 'required|array|min:1|max:500',
+            'detalles.*.id_producto' => 'required|integer|distinct',
+            'detalles.*.precio_cotizado' => 'required|numeric|min:0|max:999999999',
+            'detalles.*.cantidad_pedida' => 'required|numeric|min:0.01|max:9999999',
+        ];
+
+        if ($nueva) {
+            $reglas['id_almacen'] = 'required|integer|exists:almacenes,id_almacen';
+            $reglas['id_proveedor'] = 'required|integer|exists:proveedores,id_proveedor';
+        }
+
+        $validator = Validator::make($request->all(), $reglas, [
+            'detalles.required' => 'Agrega al menos un producto a la orden.',
+            'detalles.*.id_producto.distinct' => 'Un producto aparece dos veces; deja un solo renglón con la cantidad total.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
+        }
+
+        return $validator->validated();
+    }
+
+    /**
+     * Comprueba que todos los productos estén activos y sean del proveedor, y arma los renglones
+     * con el nombre del producto congelado y el total calculado aquí.
+     *
+     * @return list<array<string, mixed>>|JsonResponse
+     */
+    private function armarLineas(array $detalles, int $idProveedor): array|JsonResponse
+    {
+        $productos = Producto::whereIn('id_producto', array_column($detalles, 'id_producto'))
+            ->get(['id_producto', 'nombre_producto', 'id_proveedor', 'estado'])
+            ->keyBy('id_producto');
+
+        $lineas = [];
+        foreach ($detalles as $d) {
+            $producto = $productos->get((int) $d['id_producto']);
+
+            if (! $producto || ! $producto->estado) {
+                return response()->json(['message' => 'Uno de los productos no existe o está inactivo.'], 422);
+            }
+            if ((int) $producto->id_proveedor !== $idProveedor) {
+                return response()->json(['message' => "«{$producto->nombre_producto}» no es de este proveedor."], 422);
+            }
+
+            $precio = round((float) $d['precio_cotizado'], 2);
+            $cantidad = round((float) $d['cantidad_pedida'], 2);
+            $total = ComparadorCompra::totalLinea($precio, $cantidad);
+
+            $lineas[] = [
+                'id_producto' => $producto->id_producto,
+                'nombre_producto' => $producto->nombre_producto,
+                'precio_cotizado' => $precio,
+                'cantidad_pedida' => $cantidad,
+                'subtotal_linea' => $total,
+                'total_linea' => $total,
+            ];
+        }
+
+        return $lineas;
+    }
+
+    /** @return array{subtotal: float, total: float} */
+    private function totales(array $lineas): array
+    {
+        $total = round(array_sum(array_column($lineas, 'total_linea')), 2);
+
+        return ['subtotal' => $total, 'total' => $total];
+    }
+
+    /**
+     * OC-{ALMACÉN}-{AAAAMMDD}-{consecutivo del día}. El bloqueo de PostgreSQL (liberado al terminar la
+     * transacción) evita que dos personas obtengan el mismo número, incluso cuando aún no hay ninguna
+     * orden ese día y no habría fila que bloquear.
+     */
+    private function siguienteNumero(int $idAlmacen): string
+    {
+        DB::statement('SELECT pg_advisory_xact_lock(?)', [self::LLAVE_CONSECUTIVO]);
+
+        $prefijo = 'OC-'.ComparadorCompra::codigoAlmacen(Almacen::findOrFail($idAlmacen)->nombre)
+            .'-'.now()->format('Ymd').'-';
+
+        $ultimo = OrdenCompra::where('numero_orden', 'like', addcslashes($prefijo, '%_\\').'%')
+            ->orderByRaw('length(numero_orden) desc, numero_orden desc')
+            ->value('numero_orden');
+
+        return $prefijo.str_pad((string) ComparadorCompra::siguienteConsecutivo($ultimo), 4, '0', STR_PAD_LEFT);
     }
 }

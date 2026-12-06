@@ -3,8 +3,14 @@ import { defineStore } from 'pinia'
 import http from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 
-// Catálogos que alimentan listas desplegables en varios módulos.
-// Se piden una sola vez y solo si el usuario tiene permiso para verlos.
+// Listas que alimentan los desplegables de varios módulos (proveedores, marcas, líneas).
+// Solo se piden si el usuario tiene permiso para verlas.
+//
+// Se reutilizan durante un minuto para no pedirlas en cada pantalla; pasado ese tiempo se
+// vuelven a pedir, así lo que otra persona (u otra pantalla) acaba de crear aparece sin
+// recargar la página. Una lista vacía nunca se guarda: si todavía no hay nada, se vuelve a pedir.
+const VIGENCIA_MS = 60 * 1000
+
 export const useCatalogosStore = defineStore('catalogos', () => {
   const auth = useAuthStore()
 
@@ -17,31 +23,51 @@ export const useCatalogosStore = defineStore('catalogos', () => {
     lineas: { modulo: 'lineas', ruta: 'lineas', params: {}, destino: lineas },
     proveedores: { modulo: 'proveedores', ruta: 'proveedores', params: { per_page: 500, activo: 1 }, destino: proveedores },
   }
-  const cargados = new Set()
 
-  async function cargar(...nombres) {
+  // Quien maneja productos pero no ve la pantalla de Proveedores igual necesita la lista para el
+  // formulario: se usa el catálogo liviano de proveedores activos (id, nombre, NIT)
+  const RESPALDO = {
+    proveedores: { modulo: 'productos', ruta: 'compras/proveedores', params: {} },
+  }
+  const pedidoEn = new Map() // nombre → momento en que se pidió con datos
+
+  async function pedir(nombres, forzar) {
     await Promise.all(
       nombres.map(async (nombre) => {
-        const fuente = fuentes[nombre]
-        if (cargados.has(nombre) || !auth.can(fuente.modulo, 'ver')) return
+        let fuente = fuentes[nombre]
+        if (!auth.can(fuente.modulo, 'ver')) {
+          const respaldo = RESPALDO[nombre]
+          if (!respaldo || !auth.can(respaldo.modulo, 'ver')) return
+          fuente = { ...fuente, ...respaldo }
+        }
+
+        const vigente = Date.now() - (pedidoEn.get(nombre) ?? 0) < VIGENCIA_MS
+        if (!forzar && vigente) return
 
         const { data } = await http.get(fuente.ruta, { params: fuente.params })
         fuente.destino.value = data.data ?? data // algunos endpoints paginan y otros no
-        cargados.add(nombre)
+
+        if (fuente.destino.value.length > 0) pedidoEn.set(nombre, Date.now())
       }),
     )
   }
 
-  // Tras crear o editar un registro del catálogo, se vuelve a pedir la próxima vez
+  // Usa lo que ya está pedido si sigue vigente
+  const cargar = (...nombres) => pedir(nombres, false)
+
+  // Pide siempre al servidor (por ejemplo, al abrir un formulario)
+  const recargar = (...nombres) => pedir(nombres, true)
+
+  // Tras crear o editar un registro, la próxima consulta lo trae de nuevo
   function invalidar(nombre) {
-    cargados.delete(nombre)
+    pedidoEn.delete(nombre)
   }
 
   function reiniciar() {
     marcas.value = []
     lineas.value = []
     proveedores.value = []
-    cargados.clear()
+    pedidoEn.clear()
   }
 
   // Al cerrar sesión no debe quedar nada en memoria para la siguiente persona
@@ -49,5 +75,5 @@ export const useCatalogosStore = defineStore('catalogos', () => {
     if (!autenticado) reiniciar()
   })
 
-  return { marcas, lineas, proveedores, cargar, invalidar }
+  return { marcas, lineas, proveedores, cargar, recargar, invalidar }
 })

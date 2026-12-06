@@ -5,199 +5,299 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\InventarioAlmacen;
 use App\Models\InventarioMovimiento;
-use Illuminate\Http\Request;
+use App\Services\Inventario;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
+/**
+ * Consulta de existencias, movimientos y stock mínimo.
+ *
+ * Nunca se envían costos ni precios: quien consulta inventario (bodeguero, encargado) no los
+ * necesita. Los cambios de existencias se hacen con ajustes aprobados (AjusteInventarioController)
+ * o con tomas físicas (TomaInventarioController), nunca directamente.
+ */
 class InventarioController extends Controller
 {
-    // GET /inventario/stock/{id_almacen}
+    private const MAX_POR_PAGINA = 100;
+
+    // GET inventario/stock/{id_almacen}: productos con sus existencias en ese almacén.
+    // Incluye los productos activos sin registro (existencias 0) para que se vea lo agotado.
     public function stockAlmacen(Request $request, int $idAlmacen): JsonResponse
     {
-        $query = InventarioAlmacen::with(['producto.marca', 'producto.linea'])
-            ->where('id_almacen', $idAlmacen);
+        $this->autorizarAlmacen($request, $idAlmacen);
 
-        if ($request->filled('nombre')) {
-            $query->whereHas('producto', fn ($q) => $q->where('nombre_producto', 'ilike', '%' . $request->nombre . '%'));
+        if ($error = $this->validarFiltrosStock($request)) {
+            return $error;
         }
 
         return response()->json(
-            $query->orderBy('id_producto')->paginate($request->get('per_page', 20))
+            $this->consultaStock($request, $idAlmacen)->paginate($this->porPagina($request, 25))
         );
     }
 
-    // GET /inventario/alertas  (productos bajo el mínimo, todos los almacenes o uno)
+    // GET inventario/stock/{id_almacen}/exportar: los mismos filtros, en CSV para Excel
+    public function exportarStock(Request $request, int $idAlmacen): StreamedResponse|JsonResponse
+    {
+        $this->autorizarAlmacen($request, $idAlmacen);
+
+        if ($error = $this->validarFiltrosStock($request)) {
+            return $error;
+        }
+
+        $consulta = $this->consultaStock($request, $idAlmacen);
+        $nombre = 'existencias-almacen-'.$idAlmacen.'-'.now()->format('Y-m-d').'.csv';
+
+        return response()->streamDownload(function () use ($consulta) {
+            $salida = fopen('php://output', 'w');
+            fwrite($salida, "\xEF\xBB\xBF"); // BOM: Excel abre bien las tildes
+            fputcsv($salida, ['Código', 'Producto', 'Presentación', 'Marca', 'Línea', 'Proveedor', 'Existencias', 'Stock mínimo'], ';');
+
+            foreach ($consulta->lazy(500) as $fila) {
+                $textos = array_map([self::class, 'celdaSegura'], [
+                    $fila->cod_producto,
+                    $fila->nombre_producto,
+                    $fila->tam_producto,
+                    $fila->marca,
+                    $fila->linea,
+                    $fila->proveedor,
+                ]);
+                fputcsv($salida, [
+                    ...$textos,
+                    number_format((float) $fila->stock_actual, 2, ',', ''),
+                    number_format((float) $fila->stock_minimo, 2, ',', ''),
+                ], ';');
+            }
+
+            fclose($salida);
+        }, $nombre, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    // GET inventario/alertas?id_almacen=: productos en o por debajo del mínimo
     public function alertas(Request $request): JsonResponse
     {
-        $query = InventarioAlmacen::with(['producto', 'almacen'])
-            ->whereColumn('stock_actual', '<=', 'stock_minimo');
+        $request->validate(['id_almacen' => 'nullable|integer']);
+
+        $query = InventarioAlmacen::query()
+            ->with(['producto:id_producto,cod_producto,nombre_producto,tam_producto', 'almacen:id_almacen,nombre'])
+            ->where('stock_minimo', '>', 0)
+            ->whereColumn('stock_actual', '<=', 'stock_minimo')
+            ->whereHas('producto', fn ($q) => $q->where('estado', true));
 
         if ($request->filled('id_almacen')) {
             $query->where('id_almacen', $request->id_almacen);
         }
 
-        return response()->json($query->get());
+        $this->limitarAlmacenes($query, $request);
+
+        return response()->json($query->orderBy('id_almacen')->limit(500)->get());
     }
 
-    // GET /inventario/movimientos
+    // GET inventario/movimientos: historial (kardex) con filtros
     public function movimientos(Request $request): JsonResponse
     {
-        $query = InventarioMovimiento::with(['producto', 'almacen', 'usuario']);
-
-        if ($request->filled('id_almacen'))  $query->where('id_almacen', $request->id_almacen);
-        if ($request->filled('id_producto')) $query->where('id_producto', $request->id_producto);
-        if ($request->filled('tipo'))        $query->where('tipo', $request->tipo);
-        if ($request->filled('fecha_desde')) $query->whereDate('created_at', '>=', $request->fecha_desde);
-        if ($request->filled('fecha_hasta')) $query->whereDate('created_at', '<=', $request->fecha_hasta);
-
-        return response()->json(
-            $query->orderByDesc('created_at')->paginate($request->get('per_page', 30))
-        );
-    }
-
-    // POST /inventario/stock-minimo
-    public function actualizarStockMinimo(Request $request): JsonResponse
-    {
         $validator = Validator::make($request->all(), [
-            'id_almacen'   => 'required|integer|exists:almacenes,id_almacen',
-            'id_producto'  => 'required|integer|exists:productos,id_producto',
-            'stock_minimo' => 'required|numeric|min:0',
+            'id_almacen' => 'nullable|integer',
+            'id_producto' => 'nullable|integer',
+            'producto' => 'nullable|string|max:100',
+            'tipo' => ['nullable', Rule::in(Inventario::TIPOS_MOVIMIENTO)],
+            'referencia' => 'nullable|string|max:60',
+            'fecha_desde' => 'nullable|date',
+            'fecha_hasta' => 'nullable|date',
         ]);
 
         if ($validator->fails()) {
             return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
         }
 
-        $registro = InventarioAlmacen::firstOrCreate(
-            ['id_almacen' => $request->id_almacen, 'id_producto' => $request->id_producto],
-            ['stock_actual' => 0]
+        $query = InventarioMovimiento::with([
+            'producto:id_producto,cod_producto,nombre_producto,tam_producto',
+            'almacen:id_almacen,nombre',
+            'usuario:id_usuario,nombre',
+        ]);
+
+        if ($request->filled('id_almacen')) {
+            $query->where('id_almacen', $request->id_almacen);
+        }
+        if ($request->filled('id_producto')) {
+            $query->where('id_producto', $request->id_producto);
+        }
+        if ($request->filled('tipo')) {
+            $query->where('tipo', $request->tipo);
+        }
+        if ($request->filled('referencia')) {
+            $query->where('referencia', 'ilike', self::like($request->referencia));
+        }
+        if ($request->filled('fecha_desde')) {
+            $query->where('created_at', '>=', $request->date('fecha_desde')->startOfDay());
+        }
+        if ($request->filled('fecha_hasta')) {
+            $query->where('created_at', '<=', $request->date('fecha_hasta')->endOfDay());
+        }
+        if ($request->filled('producto')) {
+            $texto = self::like($request->producto);
+            $query->whereHas('producto', fn ($q) => $q
+                ->where('cod_producto', 'ilike', $texto)
+                ->orWhere('nombre_producto', 'ilike', $texto));
+        }
+
+        $this->limitarAlmacenes($query, $request);
+
+        return response()->json(
+            $query->orderByDesc('created_at')->orderByDesc('id_movimiento')->paginate($this->porPagina($request, 30))
         );
-        $registro->update(['stock_minimo' => $request->stock_minimo]);
+    }
+
+    // GET inventario/productos?buscar=&id_almacen=: buscador para tomas y ajustes (sin costos)
+    public function productos(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'buscar' => 'nullable|string|max:100',
+            'codigo' => 'nullable|string|max:50',
+            'id_almacen' => 'required|integer|exists:almacenes,id_almacen',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
+        }
+
+        $this->autorizarAlmacen($request, (int) $request->id_almacen);
+
+        if (! $request->filled('buscar') && ! $request->filled('codigo')) {
+            return response()->json([]);
+        }
+
+        $query = $this->consultaStock($request, (int) $request->id_almacen, conFiltros: false)
+            ->where('p.estado', true);
+
+        if ($request->filled('codigo')) {
+            $query->where('p.cod_producto', $request->codigo);
+        } else {
+            $this->filtrarTexto($query, $request->buscar);
+        }
+
+        return response()->json($query->limit(15)->get());
+    }
+
+    // POST inventario/stock-minimo
+    public function actualizarStockMinimo(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'id_almacen' => 'required|integer|exists:almacenes,id_almacen',
+            'id_producto' => 'required|integer|exists:productos,id_producto',
+            'stock_minimo' => 'required|numeric|min:0|max:9999999999',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
+        }
+
+        $this->autorizarAlmacen($request, (int) $request->id_almacen);
+
+        $registro = DB::transaction(function () use ($request) {
+            $stock = Inventario::bloquear((int) $request->id_almacen, (int) $request->id_producto);
+            $stock->update(['stock_minimo' => round((float) $request->stock_minimo, 2)]);
+
+            return $stock;
+        });
 
         return response()->json($registro);
     }
 
-    // POST /inventario/entrada  (ingreso manual de stock, fuera de Compras)
-  public function entrada(Request $request): JsonResponse
-{
-    try {
-        return $this->moverStock($request, 'entrada');
-    } catch (\RuntimeException $e) {
-        return response()->json(['message' => $e->getMessage()], 422);
-    }
-}
+    // ── Apoyo ────────────────────────────────────────────────────────
 
-public function salida(Request $request): JsonResponse
-{
-    try {
-        return $this->moverStock($request, 'salida');
-    } catch (\RuntimeException $e) {
-        return response()->json(['message' => $e->getMessage()], 422);
-    }
-}
-    private function moverStock(Request $request, string $tipo): JsonResponse
+    private function consultaStock(Request $request, int $idAlmacen, bool $conFiltros = true): Builder
     {
-        $validator = Validator::make($request->all(), [
-            'id_almacen'  => 'required|integer|exists:almacenes,id_almacen',
-            'id_producto' => 'required|integer|exists:productos,id_producto',
-            'cantidad'    => 'required|numeric|min:0.01',
-            'nota'        => 'nullable|string|max:200',
-        ]);
+        $query = DB::table('productos as p')
+            ->leftJoin('inventario_almacen as ia', fn ($j) => $j
+                ->on('ia.id_producto', '=', 'p.id_producto')
+                ->where('ia.id_almacen', '=', $idAlmacen))
+            ->leftJoin('marcas as m', 'm.id_marcas', '=', 'p.id_marca')
+            ->leftJoin('linea as l', 'l.id_linea', '=', 'p.id_linea')
+            ->leftJoin('proveedores as pr', 'pr.id_proveedor', '=', 'p.id_proveedor')
+            ->select([
+                'p.id_producto', 'p.cod_producto', 'p.nombre_producto', 'p.tam_producto', 'p.estado',
+                'm.nombre_marca as marca', 'l.nombre_linea as linea', 'pr.nombre_proveedor as proveedor',
+                DB::raw('COALESCE(ia.stock_actual, 0) AS stock_actual'),
+                DB::raw('COALESCE(ia.stock_minimo, 0) AS stock_minimo'),
+            ])
+            // Los inactivos solo aparecen si todavía tienen existencias
+            ->where(fn ($q) => $q->where('p.estado', true)->orWhere('ia.stock_actual', '<>', 0))
+            ->orderBy('p.nombre_producto')
+            ->orderBy('p.id_producto');
 
-        if ($validator->fails()) {
-            return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
+        if (! $conFiltros) {
+            return $query;
         }
 
-        $resultado = DB::transaction(function () use ($request, $tipo) {
-            $stock = InventarioAlmacen::firstOrCreate(
-                ['id_almacen' => $request->id_almacen, 'id_producto' => $request->id_producto],
-                ['stock_actual' => 0, 'stock_minimo' => 0]
-            );
+        if ($request->filled('buscar')) {
+            $this->filtrarTexto($query, $request->buscar);
+        }
+        if ($request->filled('id_marca')) {
+            $query->where('p.id_marca', $request->id_marca);
+        }
+        if ($request->filled('id_linea')) {
+            $query->where('p.id_linea', $request->id_linea);
+        }
+        if ($request->filled('id_proveedor')) {
+            $query->where('p.id_proveedor', $request->id_proveedor);
+        }
 
-            // lockForUpdate sobre el registro YA existente (firstOrCreate no
-            // bloquea), para que dos movimientos simultáneos del mismo
-            // producto/almacén no se pisen entre sí.
-            $stock = InventarioAlmacen::where('id', $stock->id)->lockForUpdate()->first();
+        match ($request->input('situacion')) {
+            'agotado' => $query->whereRaw('COALESCE(ia.stock_actual, 0) <= 0'),
+            'bajo_minimo' => $query->whereRaw('COALESCE(ia.stock_minimo, 0) > 0 AND COALESCE(ia.stock_actual, 0) <= ia.stock_minimo'),
+            'disponible' => $query->whereRaw('COALESCE(ia.stock_actual, 0) > 0'),
+            default => null,
+        };
 
-            $anterior = $stock->stock_actual;
-            $nuevo = $tipo === 'entrada'
-                ? $anterior + $request->cantidad
-                : $anterior - $request->cantidad;
-
-            if ($tipo === 'salida' && $nuevo < 0) {
-                throw new \RuntimeException('Stock insuficiente para realizar la salida.');
-            }
-
-            $stock->update(['stock_actual' => $nuevo]);
-
-            $movimiento = InventarioMovimiento::create([
-                'id_almacen'     => $request->id_almacen,
-                'id_producto'    => $request->id_producto,
-                'tipo'           => $tipo,
-                'cantidad'       => $request->cantidad,
-                'stock_anterior' => $anterior,
-                'stock_nuevo'    => $nuevo,
-                'nota'           => $request->nota,
-                'id_usuario'     => $request->user()->id_usuario,
-            ]);
-
-            return ['stock' => $stock, 'movimiento' => $movimiento];
-        });
-
-        return response()->json($resultado, 201);
+        return $query;
     }
 
-    // POST /inventario/ajuste  (corrección puntual: fija el stock a un valor exacto)
-     public function ajuste(Request $request): JsonResponse
+    private function validarFiltrosStock(Request $request): ?JsonResponse
     {
-    $validator = Validator::make($request->all(), [
-        'id_almacen'  => 'required|integer|exists:almacenes,id_almacen',
-        'id_producto' => 'required|integer|exists:productos,id_producto',
-        'stock_nuevo' => 'required|numeric|min:0',
-        'nota'        => 'required|string|max:200',
-    ]);
+        $validator = Validator::make($request->all(), [
+            'buscar' => 'nullable|string|max:100',
+            'id_marca' => 'nullable|integer',
+            'id_linea' => 'nullable|integer',
+            'id_proveedor' => 'nullable|integer',
+            'situacion' => 'nullable|in:agotado,bajo_minimo,disponible',
+        ]);
 
-    if ($validator->fails()) {
-        return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
+        return $validator->fails()
+            ? response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422)
+            : null;
     }
 
-    try {
-        $resultado = DB::transaction(function () use ($request) {
-            $stock = InventarioAlmacen::firstOrCreate(
-                ['id_almacen' => $request->id_almacen, 'id_producto' => $request->id_producto],
-                ['stock_actual' => 0, 'stock_minimo' => 0]
-            );
-            $stock = InventarioAlmacen::where('id', $stock->id)->lockForUpdate()->first();
-
-            $anterior = $stock->stock_actual;
-            $nuevo = $request->stock_nuevo;
-            $diferencia = $nuevo - $anterior;
-
-            if ($diferencia == 0) {
-                throw new \RuntimeException('El stock nuevo es igual al actual, no hay nada que ajustar.');
-            }
-
-            $stock->update(['stock_actual' => $nuevo]);
-
-            $movimiento = InventarioMovimiento::create([
-                'id_almacen'     => $request->id_almacen,
-                'id_producto'    => $request->id_producto,
-                'tipo'           => $diferencia > 0 ? 'ajuste_positivo' : 'ajuste_negativo',
-                'cantidad'       => abs($diferencia),
-                'stock_anterior' => $anterior,
-                'stock_nuevo'    => $nuevo,
-                'nota'           => $request->nota,
-                'id_usuario'     => $request->user()->id_usuario,
-            ]);
-
-            return ['stock' => $stock, 'movimiento' => $movimiento];
-        });
-
-        return response()->json($resultado, 201);
-
-    } catch (\RuntimeException $e) {
-        return response()->json(['message' => $e->getMessage()], 422);
+    private function filtrarTexto(Builder $query, string $buscar): void
+    {
+        $texto = self::like($buscar);
+        $query->where(fn ($q) => $q
+            ->where('p.nombre_producto', 'ilike', $texto)
+            ->orWhere('p.cod_producto', 'ilike', $texto)
+            ->orWhere('p.codigo_proveedor', 'ilike', $texto)
+            ->orWhere('p.ref_producto', 'ilike', $texto));
     }
+
+    private function porPagina(Request $request, int $porDefecto): int
+    {
+        return max(1, min(self::MAX_POR_PAGINA, (int) $request->get('per_page', $porDefecto)));
+    }
+
+    // Búsqueda "contiene", escapando los comodines que escriba el usuario
+    private static function like(string $texto): string
+    {
+        return '%'.addcslashes($texto, '%_\\').'%';
+    }
+
+    // Evita que Excel ejecute como fórmula un texto que empiece por = + - @
+    private static function celdaSegura(?string $valor): string
+    {
+        $valor = (string) $valor;
+
+        return $valor !== '' && str_contains("=+-@\t\r", $valor[0]) ? "'".$valor : $valor;
     }
 }
