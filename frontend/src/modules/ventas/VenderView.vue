@@ -112,9 +112,44 @@ const precioFinalUnitario = (linea, cantidad) => Math.round((linea.total_final /
 
 // ─── Cambios en la venta ─────────────────────────────────────────
 
+// Último producto agregado en cada venta abierta: a él se aplica la tarjeta de descuento por producto
+const ultimoAgregado = new Map() // clave de la venta → id_producto
+
 function agregar({ producto, cantidad }) {
   if (bloqueada.value) return
+  ultimoAgregado.set(activa.value.venta.clave, producto.id_producto)
   ventas.cambiar(activa.value, (v) => agregarProducto(v, producto, cantidad), { inmediato: true })
+}
+
+// ─── Tarjetas de descuento (código de barras DTOL.. / DTOC..) ─────
+const avisoDescuento = ref(null)
+let temporizadorDescuento = null
+onBeforeUnmount(() => clearTimeout(temporizadorDescuento))
+
+function avisarDescuento(texto, error = false) {
+  avisoDescuento.value = { texto, error }
+  clearTimeout(temporizadorDescuento)
+  temporizadorDescuento = setTimeout(() => (avisoDescuento.value = null), 5000)
+}
+
+function alLeerDescuento({ ambito, pct }) {
+  if (bloqueada.value) return
+  const venta = activa.value.venta
+
+  if (ambito === 'venta') {
+    if (!venta.items.length) return avisarDescuento('Agrega productos antes de aplicar un descuento a la venta.', true)
+    alCambiarDescuentoCarrito({ pct })
+    return avisarDescuento(pct ? `Descuento del ${pct} % aplicado a toda la venta.` : 'Se quitó el descuento de la venta.')
+  }
+
+  // Por producto: el último que se agregó (si ya no está en la venta, el último de la lista)
+  const id = ultimoAgregado.get(venta.clave)
+  const item = venta.items.find((i) => i.producto.id_producto === id) ?? venta.items.at(-1)
+  if (!item) return avisarDescuento('Escanea primero el producto y luego la tarjeta de descuento.', true)
+  alCambiarDescuentoLinea(item, { pct })
+  avisarDescuento(pct
+    ? `Descuento del ${pct} % aplicado a «${item.producto.nombre_producto}».`
+    : `Se quitó el descuento de «${item.producto.nombre_producto}».`)
 }
 
 function alCambiarCantidad(item, evento) {
@@ -324,7 +359,10 @@ function atajos(evento) {
         <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <!-- Productos -->
           <section class="min-w-0 space-y-4 rounded-2xl border border-mist-200 bg-white p-4" aria-label="Productos de la venta">
-            <BuscadorProductos ref="buscador" :id-almacen="idAlmacen" :deshabilitado="bloqueada" @elegir="agregar" />
+            <BuscadorProductos ref="buscador" :id-almacen="idAlmacen" :deshabilitado="bloqueada" @elegir="agregar" @descuento="alLeerDescuento" />
+            <p v-if="avisoDescuento" role="status" class="mt-2 rounded-lg px-3 py-2 text-sm font-semibold" :class="avisoDescuento.error ? 'bg-crimson-100 text-crimson-700' : 'bg-jade-100 text-jade-700'">
+              {{ avisoDescuento.texto }}
+            </p>
 
             <p v-if="vacia" class="rounded-xl bg-mist-50 py-10 text-center text-mist-600">
               Aún no hay productos. Escanea un código o busca por nombre.

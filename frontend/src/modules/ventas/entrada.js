@@ -5,6 +5,8 @@
 //   "2 x shampoo"       → 2 unidades de lo que se busque
 //   "shampoo"           → búsqueda por nombre
 
+import { DESCUENTOS_CARRITO, DESCUENTOS_LINEA } from './precios.js'
+
 const CON_CANTIDAD = /^\s*(\d+(?:[.,]\d+)?)\s*[*xX]\s*(\S.*)$/
 
 export function analizarEntrada(texto) {
@@ -21,4 +23,23 @@ export function analizarEntrada(texto) {
     // "shampoo" es una búsqueda por nombre, no un código.
     esCodigo: /^\d{6,}$/.test(termino),
   }
+}
+// Códigos de barras de descuento (Code 128 impreso en tarjetas):
+//   "DTOL10" → 10 % al último producto agregado      "DTOL00" → le quita el descuento
+//   "DTOC05" →  5 % a toda la venta                   "DTOC00" → le quita el descuento
+// Solo letras y números: un producto (solo dígitos) o una cantidad ("3*código") nunca se confunden con estos.
+// Mayúsculas o minúsculas da igual (el lector puede enviarlas distinto según el Bloq Mayús).
+// El servidor vuelve a validar el porcentaje y pide autorización si la venta queda bajo el valor mínimo.
+const CODIGO_DESCUENTO = /^DTO([LC])(\d{2})$/i
+
+export function analizarCodigoDescuento(texto) {
+  const m = CODIGO_DESCUENTO.exec(String(texto ?? '').trim())
+  if (!m) return null
+  const ambito = m[1].toUpperCase() === 'L' ? 'linea' : 'venta'
+  const pct = Number(m[2])
+  const permitidos = ambito === 'linea' ? DESCUENTOS_LINEA : DESCUENTOS_CARRITO
+  if (pct !== 0 && !permitidos.includes(pct)) {
+    return { ambito, pct, error: `El ${pct} % no es un descuento permitido ${ambito === 'linea' ? 'por producto' : 'para la venta'} (${permitidos.join(', ')} %).` }
+  }
+  return { ambito, pct }
 }

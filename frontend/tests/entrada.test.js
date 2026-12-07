@@ -19,3 +19,24 @@ const casos = [
 for (const [nombre, entrada, esperado] of casos) {
   test(nombre, () => assert.deepEqual(analizarEntrada(entrada), esperado))
 }
+test('analizarCodigoDescuento: línea, venta y quitar', async () => {
+  const { analizarCodigoDescuento } = await import('../src/modules/ventas/entrada.js')
+  assert.deepEqual(analizarCodigoDescuento('DTOL10'), { ambito: 'linea', pct: 10 })
+  assert.deepEqual(analizarCodigoDescuento(' dtoc05 '), { ambito: 'venta', pct: 5 })
+  assert.deepEqual(analizarCodigoDescuento('DTOL00'), { ambito: 'linea', pct: 0 })
+  assert.deepEqual(analizarCodigoDescuento('DTOC00'), { ambito: 'venta', pct: 0 })
+})
+
+test('analizarCodigoDescuento: porcentajes no permitidos y textos que no son descuento', async () => {
+  const { analizarCodigoDescuento } = await import('../src/modules/ventas/entrada.js')
+  assert.match(analizarCodigoDescuento('DTOL07').error, /no es un descuento permitido/)
+  assert.match(analizarCodigoDescuento('DTOC25').error, /para la venta/) // 25 % vale por producto, no para toda la venta
+  assert.equal(analizarCodigoDescuento('DTOL25').error, undefined)
+  for (const texto of ['7701234567890', '3*7701234567890', 'shampoo', 'DTOL1', 'DTOL100', 'DTO-L10', 'DTOX10', '']) {
+    assert.equal(analizarCodigoDescuento(texto), null, texto)
+  }
+})
+
+test('un código de descuento no se toma como producto', async () => {
+  assert.equal(analizarEntrada('DTOL10').esCodigo, false)
+})

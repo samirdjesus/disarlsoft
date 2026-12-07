@@ -2,24 +2,21 @@
 
 namespace Database\Seeders;
 
-use App\Models\User;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
+/**
+ * Datos base de una instalación nueva: roles, módulos y permisos, y motivos de devolución.
+ * Se puede correr varias veces sin duplicar nada. El primer administrador y el primer almacén
+ * se crean con "php artisan instalar:admin" (pide la contraseña; no queda escrita en ningún archivo).
+ */
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
-    /**
-     * Seed the application's database.
-     */
     public function run(): void
     {
-        // User::factory(10)->create();
-
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
+        $this->call([
+            RolUsuarioSeeder::class,
+            ModulosPermisosSeeder::class,
+            MotivosDevolucionSeeder::class,
         ]);
     }
 }

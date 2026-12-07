@@ -15,7 +15,14 @@ Se exige rigor en seguridad, escalabilidad y modularidad; al terminar cada módu
 - Pruebas frontend (listar los archivos; pasar la carpeta `tests/` sola falla):
   `node --test tests/precios.test.js tests/entrada.test.js tests/carrito.test.js tests/autoguardado.test.js tests/ventasAbiertas.test.js tests/fechas.test.js tests/inventario.test.js tests/compras.test.js tests/traslados.test.js tests/embalajes.test.js tests/devoluciones.test.js tests/informes.test.js tests/usuarios.test.js`
 - Pruebas backend: `php artisan test`
+- Instalación nueva (base vacía): `php artisan migrate --seed --force` (tablas, roles, permisos, motivos de devolución) y luego `php artisan instalar:admin` (primer administrador y primer almacén; pide la contraseña). Nunca se modifica una migración ya aplicada en producción: los cambios van en migraciones nuevas.
 - Copia de seguridad: `php artisan respaldo:crear` (pg_dump a `storage/app/respaldos`, retención `RESPALDO_DIAS`; programada a diario a `RESPALDO_HORA`; en Windows hay que programar `php artisan schedule:run` cada minuto o el comando directamente). Ruta de pg_dump en `PG_DUMP_PATH`.
+
+## Producción
+- Servidor compartido con otro sistema que corre en PHP 8.0.30 (WampServer 3.4.0, PostgreSQL 18.1, 32 GB). **No se cambia nada de ese sistema**: Disarlsoft usa PHP 8.3 solo en su VirtualHost (modo FCGI), puertos 8080 (API) y 8081 (frontend), carpeta `C:\sistemas\disarlsoft` (fuera de `www`), base y usuario de PostgreSQL propios (`disarlsoft`).
+- En el servidor, los comandos de PHP van con la ruta completa de PHP 8.3 (el `php` de la consola es el 8.0).
+- Guía completa de instalación y actualización: `docs/instalacion-produccion.md`.
+- Se desarrolla y prueba en el equipo de desarrollo; al servidor solo llegan cambios por `git pull`. En el servidor no se edita código ni se corren comandos destructivos sobre la base sin respaldo previo.
 
 ## Reglas del proyecto
 - Zona horaria `America/Bogota` (`APP_TIMEZONE`; `config/app.php` la lee). Idioma `es`: mensajes de validación en `lang/es/validation.php` (patrón «El campo …», nombres de campo en `attributes`).
@@ -25,6 +32,7 @@ Se exige rigor en seguridad, escalabilidad y modularidad; al terminar cada módu
 - Permisos dinámicos por módulo y acción (`modulos`, `permisos`, `rol_permiso`). Rutas con middleware `permiso:modulo,accion` y `almacen`. Roles: admin, cajero, bodeguero, encargado de inventario, vendedor.
 - **Los precios solo se calculan en el servidor** (`app/Services/CalculadoraPrecio.php`). El navegador envía id de producto, cantidad y descuentos, nunca precios ni totales. `frontend/src/modules/ventas/precios.js` es una copia solo para mostrar; ambas se comprueban con `backend/tests/fixtures/precios.json`. Si cambia la fórmula, cambia en las dos y se actualizan las pruebas.
 - Concurrencia: transacciones, `lockForUpdate`, `pg_advisory_xact_lock` para el consecutivo `doc_venta` (nunca se reutiliza). Soft deletes.
+- Tarjetas de descuento en Vender: código de barras Code 128 `DTOL` + 2 dígitos (al último producto agregado) o `DTOC` + 2 dígitos (a toda la venta); `00` quita el descuento. Solo porcentajes de `DESCUENTOS_LINEA` / `DESCUENTOS_CARRITO`. Se interpreta en `ventas/entrada.js` (`analizarCodigoDescuento`); el servidor valida igual que un descuento elegido a mano.
 - Vender por debajo del valor mínimo exige autorización de un administrador (permiso `ventas.aprobar`), con límite de intentos.
 - Ventas: el carrito se guarda como borrador en la base de datos en cada cambio (sobrevive a cortes de luz); puede haber varias ventas abiertas a la vez. Un borrador solo lo ve quien lo creó (o un admin).
 - Anular una venta devuelve el inventario; se rechaza si ya tiene devoluciones de cliente.

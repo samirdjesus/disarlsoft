@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { mensajeError } from '@/api/http'
 import { formatoMoneda, formatoNumero } from '@/utils/formato'
 import { buscarProductos } from './api'
-import { analizarEntrada } from './entrada'
+import { analizarCodigoDescuento, analizarEntrada } from './entrada'
 
 // Un solo cuadro para todo: se escribe el nombre, se escanea el código de barras, o se escribe
 // "3*código" para vender 3 unidades. Con flechas se recorre la lista y con Enter se elige.
@@ -12,7 +12,7 @@ const props = defineProps({
   idAlmacen: { type: Number, required: true },
   deshabilitado: { type: Boolean, default: false },
 })
-const emit = defineEmits(['elegir'])
+const emit = defineEmits(['elegir', 'descuento'])
 
 const entrada = ref(null)
 const texto = ref('')
@@ -39,8 +39,8 @@ function alEscribir() {
   clearTimeout(temporizador)
 
   const { termino, esCodigo } = analisis.value
-  // Un código se resuelve con Enter; solo el texto libre sugiere resultados mientras se escribe
-  if (termino.length < 2 || esCodigo) {
+  // Un código (de producto o de descuento) se resuelve con Enter; solo el texto libre sugiere resultados
+  if (termino.length < 2 || esCodigo || analizarCodigoDescuento(texto.value)) {
     pedido++ // anula cualquier búsqueda en vuelo
     resultados.value = []
     cerrar()
@@ -70,6 +70,17 @@ async function alEnter() {
   clearTimeout(temporizador)
   const { cantidad, termino, esCodigo } = analisis.value
   if (!termino || props.deshabilitado) return
+
+  // Tarjeta de descuento (DTOL10, DTOC05…): la aplica la pantalla de venta
+  const descuento = analizarCodigoDescuento(texto.value)
+  if (descuento) {
+    texto.value = ''
+    resultados.value = []
+    cerrar()
+    if (descuento.error) mensaje.value = descuento.error
+    else emit('descuento', descuento)
+    return
+  }
 
   if (esCodigo) {
     const mio = ++pedido
