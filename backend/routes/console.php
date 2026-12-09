@@ -11,6 +11,6 @@ Artisan::command('inspire', function () {
 // Copia de seguridad diaria de la base de datos (requiere que el programador de tareas de Windows
 // ejecute "php artisan schedule:run" cada minuto, o programar directamente "php artisan respaldo:crear").
 Schedule::command('respaldo:crear')
-    ->dailyAt(env('RESPALDO_HORA', '23:30'))
+    ->dailyAt(config('respaldo.hora'))
     ->withoutOverlapping()
     ->onFailure(fn () => logger()->error('Falló la copia de seguridad diaria de la base de datos.'));

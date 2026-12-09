@@ -1,30 +1,41 @@
 # Instalación en producción (servidor con WAMP compartido)
 
 Guía para montar Disarlsoft en el servidor de producción **sin afectar el otro sistema** que ya corre allí.
+Refleja la instalación real del 8-dic-2026 en el servidor VENTAS02.
 
 ## El servidor
 
 | Dato | Valor |
 |---|---|
-| WampServer | 3.4.0 |
-| PHP del sistema que ya existe | 8.0.30 — **no se cambia** |
-| PHP que necesita Disarlsoft | 8.3 o superior (Laravel y jwt-auth lo exigen) → se instala aparte y se usa **solo** en el sitio nuevo (modo FCGI) |
+| WampServer | 3.4.0, Apache 2.4.65 |
+| Sistema que ya existe | `c:\wamp64\www`, puerto **3031**, PHP **8.3.28 como módulo de Apache** (lee `apache2.4.65\bin\php.ini`), base en PostgreSQL — **no se cambia** |
+| PHP de la consola | 8.0.30 (está en el PATH; no sirve para Disarlsoft) → los comandos usan la ruta completa de PHP 8.3 |
+| PHP de Disarlsoft | `c:\wamp64\bin\php\php8.3.28`, por **FCGI** solo en su sitio, con su propio `php.ini` |
 | PostgreSQL | 18.1 (la misma versión del desarrollo) |
-| RAM | 32 GB |
 | Carpeta del sistema | `C:\sistemas\disarlsoft` (fuera de `c:\wamp64\www`, para que el sitio viejo no pueda servir el `.env`) |
-| API (backend) | puerto 8080 |
-| Pantallas (frontend) | puerto 8081 |
+| Tareas, certificado y secretos | `C:\sistemas\tareas-disarlsoft` (solo SYSTEM, Administradores y el usuario del servidor) |
+| IP en la oficina | 10.144.137.164 (reservada en el router) |
+| Dirección del sistema | `https://disarbel.duckdns.org:8081` (dentro y fuera de la oficina) |
 
-En los comandos, `IP_DEL_SERVIDOR` es la IP del servidor y `8.3.X` la versión exacta de la carpeta de PHP instalada.
+## Esquema: un solo puerto publicado
+
+```
+Navegador ──► :8081 HTTPS (Apache)
+                ├─ /        → C:\sistemas\disarlsoft\frontend\dist
+                └─ /api/*   → proxy → 127.0.0.1:8080 (Laravel, PHP 8.3 por FCGI)
+```
+- El frontend se compila con `VITE_API_URL=/api`: no lleva IP ni dominio, y no hay CORS (mismo origen).
+- El 8080 solo escucha en `127.0.0.1`: desde la red no se llega a la API directamente.
+- `mod_remoteip` en el sitio 8080 entrega a Laravel la IP real del cliente (límite de intentos de inicio de sesión por persona). En ese sitio **no** usar `Require local`: con remoteip la IP ya no es local y Apache responde 403.
+- En el router y el firewall solo se abre el **8081**.
 
 ## Paso 0. Respaldo de lo que existe
-Copiar `httpd.conf`, `conf\extra\httpd-vhosts.conf`, `pg_hba.conf` y sacar un `pg_dump` de la base del sistema actual. Es la vía de regreso.
+Copiar `httpd.conf`, `conf\extra\httpd-vhosts.conf`, `apache2.4.65\bin\php.ini`, `pg_hba.conf` y sacar un `pg_dump` de la base del sistema actual (como `postgres`, en una consola propia porque pide contraseña). Es la vía de regreso.
 
-## Paso 1. PHP 8.3 sin cambiar el actual
-1. Instalar el complemento **PHP 8.3.x para WampServer** (wampserver.aviatechno.net) y, si lo pide, los paquetes Visual C++.
-2. **No cambiar** la versión de PHP en el menú de WAMP (sigue 8.0.30).
-3. WAMP → Apache → Módulos → activar `fcgid_module`.
-4. En `c:\wamp64\bin\php\php8.3.X\php.ini` (no `phpForApache.ini`) activar: `pdo_pgsql`, `pgsql`, `mbstring`, `openssl`, `fileinfo`, `curl`, `intl`, `gd`, `zip`, `sodium`.
+## Paso 1. PHP 8.3 sin cambiar el sitio viejo
+1. Si no está, instalar el complemento **PHP 8.3.x para WampServer** (wampserver.aviatechno.net). **No cambiar** la versión de PHP del menú de WAMP.
+2. Verificar que `fcgid_module` y `rewrite_module` estén cargados en `httpd.conf`.
+3. En `c:\wamp64\bin\php\php8.3.28\php.ini` (no el de Apache) activar `pdo_pgsql` y `pgsql` (y que estén `mbstring`, `openssl`, `fileinfo`, `curl`, `intl`, `gd`, `zip`, `sodium`). **Desactivar Xdebug** (`zend_extension=...php_xdebug...`): en producción lo hace todo lento. Ese `php.ini` solo lo leen la consola de 8.3 y el FCGI de Disarlsoft.
 
 ## Paso 2. Código
 ```powershell
@@ -36,61 +47,73 @@ git clone https://github.com/samirdjesus/disarlsoft.git C:\sistemas\disarlsoft
 CREATE ROLE disarlsoft LOGIN PASSWORD 'una-contraseña-larga-y-única';
 CREATE DATABASE inventarios_disarlsoft OWNER disarlsoft ENCODING 'UTF8' TEMPLATE template0;
 ```
-No hace falta tocar `pg_hba.conf`. Nunca usar el usuario `postgres` en el `.env`.
+No hace falta tocar `pg_hba.conf`. Nunca usar el usuario `postgres` en el `.env`. Conviene generar la contraseña al azar, escribirla directo en el `.env` y en un script SQL temporal que se corre con `psql -U postgres -f` y luego se borra.
 
-## Paso 4. Backend (siempre con PHP 8.3 por ruta completa: el `php` de la consola es el 8.0)
+## Paso 4. Backend (siempre con PHP 8.3 por ruta completa)
 ```powershell
-$php = "C:\wamp64\bin\php\php8.3.X\php.exe"
+$php = "C:\wamp64\bin\php\php8.3.28\php.exe"
 cd C:\sistemas\disarlsoft\backend
 & $php C:\ProgramData\ComposerSetup\bin\composer.phar install --no-dev --optimize-autoloader
 copy .env.example .env
 ```
-En `.env`:
+En `.env` (`.env.example` ya trae PostgreSQL y `JWT_TTL=15`):
 ```
+APP_NAME=Disarlsoft
 APP_ENV=production
 APP_DEBUG=false
+APP_URL=https://disarbel.duckdns.org:8081
+LOG_STACK=daily
 LOG_LEVEL=warning
-APP_URL=http://IP_DEL_SERVIDOR:8080
-DB_DATABASE=inventarios_disarlsoft
-DB_USERNAME=disarlsoft
 DB_PASSWORD=la-contraseña-del-paso-3
-CORS_ALLOWED_ORIGINS=http://IP_DEL_SERVIDOR:8081
+CORS_ALLOWED_ORIGINS=https://disarbel.duckdns.org:8081
 PG_DUMP_PATH="C:/Program Files/PostgreSQL/18/bin/pg_dump.exe"
+JWT_TTL=15
 ```
 Luego:
 ```powershell
 & $php artisan key:generate
 & $php artisan jwt:secret
 & $php artisan migrate --seed --force
-& $php artisan instalar:admin
+& $php artisan instalar:admin     # interactivo: primer administrador y primer almacén
 & $php artisan config:cache
 & $php artisan route:cache
 & $php artisan view:cache
 ```
+Con `config:cache`, `env()` solo funciona dentro de `config/`; todo lo demás lee `config()` (lo vigila `tests/Unit/SinEnvFueraDeConfigTest.php`).
 
-## Paso 5. Frontend (se compila en el equipo de desarrollo)
-`frontend/.env.production`:
+## Paso 5. Frontend (se compila en el servidor)
+Node LTS está instalado en el servidor. Crear `frontend\.env.production.local` (git lo ignora):
 ```
-VITE_API_URL=http://IP_DEL_SERVIDOR:8080/api
+VITE_API_URL=/api
 ```
-`npm.cmd run build` y copiar `dist` a `C:\sistemas\disarlsoft\frontend\dist`. El servidor no necesita Node.
+```powershell
+cd C:\sistemas\disarlsoft\frontend
+npm.cmd ci
+npm.cmd run build      # deja frontend\dist
+```
 
 ## Paso 6. Apache: dos sitios nuevos (sin tocar los existentes)
-Verificar puertos libres: `netstat -ano | findstr ":8080 :8081"` (no debe mostrar nada).
+Verificar puertos libres: `netstat -ano | findstr ":8080 :8081"`.
 
-`httpd.conf`, junto a los demás `Listen`:
-```apache
-Listen 0.0.0.0:8080
-Listen 0.0.0.0:8081
-```
+`httpd.conf`:
+- Junto a los demás `Listen`:
+  ```apache
+  Listen 127.0.0.1:8080
+  Listen 0.0.0.0:8081
+  ```
+- Quitar el `#` de: `proxy_module`, `proxy_http_module`, `remoteip_module`, `socache_shmcb_module`, `ssl_module`. Solo actúan donde se configuran; el sitio viejo no usa proxy ni `.htaccess`.
+
 Al final de `httpd-vhosts.conf`:
 ```apache
-# ── Disarlsoft: API (PHP 8.3 solo para este sitio) ──
+# ── Disarlsoft: API (PHP 8.3 por FCGI; solo escucha en 127.0.0.1) ──
 <VirtualHost *:8080>
     ServerName disarlsoft-api
     DocumentRoot "C:/sistemas/disarlsoft/backend/public"
+    # La IP real del cliente llega en X-Forwarded-For desde el proxy del puerto 8081
+    RemoteIPHeader X-Forwarded-For
+    RemoteIPInternalProxy 127.0.0.1 ::1
     <IfModule fcgid_module>
-        Define FCGIPHPVERSION "8.3.X"
+        Define FCGIPHPVERSION "8.3.28"
         FcgidInitialEnv PHPRC ${PHPROOT}${FCGIPHPVERSION}
         <Files ~ "\.php$">
             Options +Indexes +Includes +FollowSymLinks +MultiViews +ExecCGI
@@ -101,42 +124,90 @@ Al final de `httpd-vhosts.conf`:
     <Directory "C:/sistemas/disarlsoft/backend/public/">
         Options +FollowSymLinks
         AllowOverride All
+        # El puerto 8080 solo escucha en 127.0.0.1 (Listen); no usar Require local: remoteip cambia la IP
         Require all granted
     </Directory>
 </VirtualHost>
 
-# ── Disarlsoft: pantallas (archivos estáticos, sin PHP) ──
+SSLSessionCache "shmcb:C:/wamp64/bin/apache/apache2.4.65/logs/ssl_scache(512000)"
 <VirtualHost *:8081>
-    ServerName disarlsoft
+    ServerName disarbel.duckdns.org
+    ServerAlias disarlsoft
+    SSLEngine on
+    SSLCertificateFile "C:/sistemas/tareas-disarlsoft/certificado/fullchain.cer"
+    SSLCertificateKeyFile "C:/sistemas/tareas-disarlsoft/certificado/cert.key"
+    SSLProtocol -all +TLSv1.2 +TLSv1.3
+    # Quien entre por http:// a este puerto se envía a la dirección https
+    ErrorDocument 400 "https://disarbel.duckdns.org:8081/"
+    RequestHeader set X-Forwarded-Proto "https"
     DocumentRoot "C:/sistemas/disarlsoft/frontend/dist"
+    ProxyRequests Off
+    ProxyPreserveHost On
+    ProxyTimeout 120
+    ProxyPass        "/api/" "http://127.0.0.1:8080/api/"
+    ProxyPassReverse "/api/" "http://127.0.0.1:8080/api/"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "same-origin"
     <Directory "C:/sistemas/disarlsoft/frontend/dist/">
+        Options -Indexes
         Require all granted
         FallbackResource /index.html
     </Directory>
+    <Files "index.html">
+        Header set Cache-Control "no-cache"
+    </Files>
 </VirtualHost>
 ```
-- El bloque `fcgid` sigue el patrón de WAMP; se puede generar con su asistente (`http://localhost/add_vhost.php`, PHP 8.3 en modo FCGI) y comparar.
-- Laravel necesita `rewrite_module`. Si estuviera apagado, antes de encenderlo revisar los `.htaccess` del sistema viejo (empezarían a aplicarse).
-- Solo red local: cambiar `Require all granted` por `Require ip 192.168.1` (según la red).
-- Reiniciar Apache **fuera del horario** (el sitio viejo se cae unos segundos) y abrir el firewall:
+- Antes de reiniciar: `C:\wamp64\bin\apache\apache2.4.65\bin\httpd.exe -t` debe decir `Syntax OK`. Los archivos de Apache usan finales de línea CRLF: editarlos con un editor normal o un script que los conserve.
+- Reiniciar **solo Apache** (WAMP → Apache → Servicio → Reiniciar servicio), fuera del horario: el sitio viejo se cae unos segundos. **No** usar «Reiniciar todos los servicios»: el servicio de MySQL se traba al detenerse y Apache no vuelve a arrancar.
+- Firewall (consola de administrador) y, en el router, redirigir el 8081 a 10.144.137.164:
 ```powershell
-New-NetFirewallRule -DisplayName "Disarlsoft" -Direction Inbound -Protocol TCP -LocalPort 8080,8081 -Action Allow
+New-NetFirewallRule -DisplayName "Disarlsoft" -Direction Inbound -Protocol TCP -LocalPort 8081 -Action Allow
 ```
 
-## Paso 7. Respaldo diario
+## Paso 7. HTTPS gratis (DuckDNS + Let's Encrypt)
+1. En https://www.duckdns.org crear el subdominio `disarbel` con la IP pública. Guardar el token **solo** en `C:\sistemas\tareas-disarlsoft\duckdns-token.txt` (es un secreto: no en git ni en mensajes).
+2. Certificado con **Posh-ACME** (validación por DNS: no hace falta abrir el puerto 80). El módulo se copia a `tareas-disarlsoft\modulos` y sus datos van en `tareas-disarlsoft\posh-acme` (`POSHACME_HOME`), con `Set-PAAccount -UseAltPluginEncryption` para que la tarea de SYSTEM pueda leer el token:
 ```powershell
-schtasks /Create /TN "Disarlsoft respaldo" /SC DAILY /ST 23:30 /RU SYSTEM /TR "C:\wamp64\bin\php\php8.3.X\php.exe C:\sistemas\disarlsoft\backend\artisan respaldo:crear"
+$env:POSHACME_HOME = "C:\sistemas\tareas-disarlsoft\posh-acme"
+Import-Module "C:\sistemas\tareas-disarlsoft\modulos\Posh-ACME\4.36.0\Posh-ACME.psd1"
+Set-PAServer LE_PROD
+New-PAAccount -AcceptTOS
+Set-PAAccount -UseAltPluginEncryption
+$tok = ConvertTo-SecureString ((Get-Content C:\sistemas\tareas-disarlsoft\duckdns-token.txt -Raw).Trim()) -AsPlainText -Force
+New-PACertificate 'disarbel.duckdns.org' -Plugin DuckDNS -PluginArgs @{ DuckToken = $tok; DuckDomain = 'disarbel' } -DnsSleep 60
 ```
-Copiar de vez en cuando `backend\storage\app\respaldos` fuera del servidor.
+3. Copiar `fullchain.cer` y `cert.key` a `tareas-disarlsoft\certificado` (rutas fijas que usa Apache).
+4. Permisos de la carpeta: solo SYSTEM, Administradores y el usuario del servidor (`icacls ... /inheritance:r /grant:r` en la carpeta y `/reset /T` en su contenido, para que los archivos hereden).
+5. Scripts en `tareas-disarlsoft`: `duckdns-actualizar.ps1` (mantiene la IP), `renovar-certificado.ps1` (`Submit-Renewal`; si hay certificado nuevo lo copia, prueba la configuración y recarga Apache con `httpd -k restart -n wampapache64`; anota en `renovacion.log`).
 
-## Paso 8. Comprobar
-1. El sistema viejo sigue funcionando igual.
-2. Crear un momento `backend\public\v.php` con `<?php echo PHP_VERSION;`, abrir `http://IP_DEL_SERVIDOR:8080/v.php` (debe decir 8.3.X) y **borrarlo**.
-3. Abrir `http://IP_DEL_SERVIDOR:8081`, entrar con el administrador y probar una operación.
+## Paso 8. Tareas programadas (consola de administrador)
+```powershell
+schtasks /Create /TN "Disarlsoft respaldo" /SC DAILY /ST 23:30 /RU SYSTEM /TR "C:\sistemas\tareas-disarlsoft\respaldo.bat"
+schtasks /Create /TN "Disarlsoft DuckDNS" /SC MINUTE /MO 5 /RU SYSTEM /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\sistemas\tareas-disarlsoft\duckdns-actualizar.ps1"
+schtasks /Create /TN "Disarlsoft certificado" /SC DAILY /ST 03:15 /RU SYSTEM /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\sistemas\tareas-disarlsoft\renovar-certificado.ps1"
+schtasks /Run /TN "Disarlsoft respaldo"
+```
+`respaldo.bat` corre `php artisan respaldo:crear` con PHP 8.3 y anota en `backend\storage\logs\respaldo.log`. Los respaldos quedan en `backend\storage\app\respaldos`: copiarlos fuera del servidor de vez en cuando. Las tareas de SYSTEM solo se ven desde una consola de administrador.
+
+## Paso 9. Comprobar
+1. El sistema viejo sigue respondiendo en el 3031.
+2. Crear un momento `backend\public\v.php` con `<?php echo PHP_VERSION, ' ', $_SERVER['REMOTE_ADDR'];`, abrir `http://127.0.0.1:8080/v.php` en el servidor (debe decir 8.3.28) y **borrarlo**.
+3. `https://disarbel.duckdns.org:8081` abre con candado; `http://10.144.137.164:8081` redirige a esa dirección; `http://10.144.137.164:8080` no responde desde otro equipo.
+4. Entrar con el administrador y probar una operación.
+
+## Trabajar sin internet (en la oficina)
+Sin internet el nombre `disarbel.duckdns.org` no se resuelve. En cada **PC fijo** de la oficina (no en portátiles que salen), una vez, como administrador:
+```powershell
+Add-Content -Path "$env:windir\System32\drivers\etc\hosts" -Value "`r`n10.144.137.164`tdisarbel.duckdns.org"
+ipconfig /flushdns
+```
+Así se usa la misma dirección, con certificado válido, con o sin internet. Para celulares y tablets, crear ese registro en el DNS del router. De emergencia: `https://10.144.137.164:8081` aceptando la advertencia del certificado.
 
 ## Actualizar después (cambios hechos y probados en el equipo de desarrollo)
 ```powershell
-$php = "C:\wamp64\bin\php\php8.3.X\php.exe"
+$php = "C:\wamp64\bin\php\php8.3.28\php.exe"
 cd C:\sistemas\disarlsoft\backend
 & $php artisan respaldo:crear
 & $php artisan down
@@ -146,7 +217,8 @@ git pull
 & $php artisan config:cache
 & $php artisan route:cache
 & $php artisan view:cache
-# si cambió el frontend: copiar el dist nuevo
+# si cambió el frontend:
+cd ..\frontend; npm.cmd ci; npm.cmd run build; cd ..\backend
 & $php artisan up
 ```
 Una migración que ya corrió en producción no se edita nunca: los cambios a la base van en migraciones nuevas.

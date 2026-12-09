@@ -16,11 +16,13 @@ Se exige rigor en seguridad, escalabilidad y modularidad; al terminar cada módu
   `node --test tests/precios.test.js tests/entrada.test.js tests/carrito.test.js tests/autoguardado.test.js tests/ventasAbiertas.test.js tests/fechas.test.js tests/inventario.test.js tests/compras.test.js tests/traslados.test.js tests/embalajes.test.js tests/devoluciones.test.js tests/informes.test.js tests/usuarios.test.js`
 - Pruebas backend: `php artisan test`
 - Instalación nueva (base vacía): `php artisan migrate --seed --force` (tablas, roles, permisos, motivos de devolución) y luego `php artisan instalar:admin` (primer administrador y primer almacén; pide la contraseña). Nunca se modifica una migración ya aplicada en producción: los cambios van en migraciones nuevas.
-- Copia de seguridad: `php artisan respaldo:crear` (pg_dump a `storage/app/respaldos`, retención `RESPALDO_DIAS`; programada a diario a `RESPALDO_HORA`; en Windows hay que programar `php artisan schedule:run` cada minuto o el comando directamente). Ruta de pg_dump en `PG_DUMP_PATH`.
+- Copia de seguridad: `php artisan respaldo:crear` (pg_dump a `storage/app/respaldos`, retención `RESPALDO_DIAS`; programada a diario a `RESPALDO_HORA`; en Windows hay que programar `php artisan schedule:run` cada minuto o el comando directamente). Ruta de pg_dump en `PG_DUMP_PATH`; todo se lee de `config/respaldo.php`. Con `config:cache`, `env()` solo funciona dentro de `config/` (lo vigila `tests/Unit/SinEnvFueraDeConfigTest.php`).
 
 ## Producción
-- Servidor compartido con otro sistema que corre en PHP 8.0.30 (WampServer 3.4.0, PostgreSQL 18.1, 32 GB). **No se cambia nada de ese sistema**: Disarlsoft usa PHP 8.3 solo en su VirtualHost (modo FCGI), puertos 8080 (API) y 8081 (frontend), carpeta `C:\sistemas\disarlsoft` (fuera de `www`), base y usuario de PostgreSQL propios (`disarlsoft`).
-- En el servidor, los comandos de PHP van con la ruta completa de PHP 8.3 (el `php` de la consola es el 8.0).
+- Servidor VENTAS02 compartido con otro sistema (`c:\wamp64\www`, puerto 3031, PHP 8.3.28 como módulo de Apache; WampServer 3.4.0, PostgreSQL 18.1, 32 GB). **No se cambia nada de ese sistema**: Disarlsoft usa PHP 8.3.28 por FCGI solo en su VirtualHost (con su propio `php.ini`), carpeta `C:\sistemas\disarlsoft` (fuera de `www`), base y usuario de PostgreSQL propios (`disarlsoft`).
+- Un solo puerto publicado: `https://disarbel.duckdns.org:8081` sirve `frontend/dist` y pasa `/api/` por proxy a la API en `127.0.0.1:8080` (no accesible desde la red; `mod_remoteip` da la IP real). El frontend se compila en el servidor con `VITE_API_URL=/api` (`frontend/.env.production.local`), sin CORS. HTTPS con DuckDNS + Let's Encrypt (Posh-ACME), renovación, DuckDNS y respaldo como tareas de SYSTEM; scripts, certificado y token en `C:\sistemas\tareas-disarlsoft`.
+- Reiniciar solo Apache (WAMP → Apache → Servicio), nunca «todos los servicios»: MySQL se traba y Apache no vuelve.
+- En el servidor, los comandos de PHP van con la ruta completa de PHP 8.3 (el `php` de la consola es el 8.0.30).
 - Guía completa de instalación y actualización: `docs/instalacion-produccion.md`.
 - Se desarrolla y prueba en el equipo de desarrollo; al servidor solo llegan cambios por `git pull`. En el servidor no se edita código ni se corren comandos destructivos sobre la base sin respaldo previo.
 
@@ -62,7 +64,9 @@ Hecho y verificado: login/JWT, permisos, Administración (productos, marcas, lí
 
 Pendiente: los módulos del menú están completos; quedan los pendientes menores.
 
-Pendientes menores: antes de producción, poner en `CORS_ALLOWED_ORIGINS` el dominio real y programar la tarea de Windows del respaldo. Los datos de prueba anteriores al 4-dic-2026 tienen horas en UTC (la zona horaria no se aplicaba).
+Instalado en producción el 8-dic-2026 (ver `docs/instalacion-produccion.md`).
+
+Pendientes menores: certificado vence el 8-mar-2027 (se renueva solo; revisar `C:\sistemas\tareas-disarlsoft\renovacion.log`); registro DNS local en el router para trabajar sin internet desde celulares. Los datos de prueba anteriores al 4-dic-2026 tienen horas en UTC (la zona horaria no se aplicaba).
 
 ## Cómo trabajar aquí
 - Entregar cambios completos y probados; correr las pruebas y el build antes de dar algo por terminado.

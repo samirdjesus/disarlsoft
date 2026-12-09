@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Process;
 /**
  * Copia de seguridad de la base de datos con pg_dump (formato personalizado, comprimido).
  *
- * - Se guarda en storage/app/respaldos/disarlsoft-AAAAMMDD-HHMMSS.dump (o en RESPALDO_CARPETA).
+ * - Se guarda en storage/app/respaldos/disarlsoft-AAAAMMDD-HHMMSS.dump (o en RESPALDO_CARPETA; ajustes en config/respaldo.php).
  * - Borra los respaldos con más de RESPALDO_DIAS días (por defecto 30), conservando siempre los 3 más recientes.
  * - La contraseña va por la variable PGPASSWORD del proceso, nunca en la línea de comandos.
  * - Se programa a diario en routes/console.php; también se puede correr a mano.
@@ -34,11 +34,11 @@ class CrearRespaldo extends Command
             return self::FAILURE;
         }
 
-        $carpeta = env('RESPALDO_CARPETA', storage_path('app'.DIRECTORY_SEPARATOR.'respaldos'));
+        $carpeta = (string) config('respaldo.carpeta');
         File::ensureDirectoryExists($carpeta);
 
         $archivo = $carpeta.DIRECTORY_SEPARATOR.'disarlsoft-'.now()->format('Ymd-His').'.dump';
-        $pgDump = env('PG_DUMP_PATH', 'pg_dump');
+        $pgDump = (string) config('respaldo.pg_dump');
 
         $resultado = Process::timeout(1800)
             ->env(['PGPASSWORD' => (string) ($db['password'] ?? '')])
@@ -73,7 +73,7 @@ class CrearRespaldo extends Command
     /** Borra los respaldos más viejos que RESPALDO_DIAS, pero nunca los 3 más recientes. */
     private function limpiar(string $carpeta): void
     {
-        $dias = max(1, (int) env('RESPALDO_DIAS', 30));
+        $dias = max(1, (int) config('respaldo.dias'));
         $limite = now()->subDays($dias)->getTimestamp();
 
         $respaldos = collect(File::glob($carpeta.DIRECTORY_SEPARATOR.'disarlsoft-*.dump'))
