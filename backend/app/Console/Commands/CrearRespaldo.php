@@ -55,7 +55,12 @@ class CrearRespaldo extends Command
 
         if (! $resultado->successful() || ! is_file($archivo) || filesize($archivo) === 0) {
             File::delete($archivo);
-            $this->error('No se pudo crear el respaldo: '.trim($resultado->errorOutput() ?: $resultado->output()));
+            // En Windows, pg_dump escribe sus mensajes en Windows-1252: se pasan a UTF-8 para que se lean
+            $motivo = trim($resultado->errorOutput() ?: $resultado->output());
+            if (! mb_check_encoding($motivo, 'UTF-8')) {
+                $motivo = mb_convert_encoding($motivo, 'UTF-8', 'Windows-1252');
+            }
+            $this->error('No se pudo crear el respaldo: '.$motivo);
             $this->line('Revisa PG_DUMP_PATH en .env (ruta completa a pg_dump, de la misma versión del servidor o más nueva).');
 
             return self::FAILURE;
