@@ -27,6 +27,7 @@ class Producto extends Model
         'descuentopp' => 'decimal:4',
         'valor_descuento' => 'decimal:2',
         'val_min' => 'decimal:2',
+        'docena' => 'float',
         'estado' => 'boolean',
     ];
 

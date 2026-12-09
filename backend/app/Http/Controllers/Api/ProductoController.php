@@ -73,11 +73,11 @@ class ProductoController extends Controller
             'ref_producto'     => 'nullable|string|max:50',
             'precio_lista'     => 'required|numeric|min:0',
             'impuesto'         => 'nullable|numeric|min:0|max:1',
-            'utilidad'         => 'nullable|numeric|min:0|max:1',
+            'utilidad'         => 'nullable|numeric|min:0|max:5', // hasta 500 %
             'descuentopf'      => 'nullable|numeric|min:0|max:1',
             'descuentopp'      => 'nullable|numeric|min:0|max:1',
             'valor_descuento'  => 'nullable|numeric|min:0',
-            'docena'           => 'nullable|integer|min:1',
+            'docena'           => 'nullable|numeric|min:1|max:9999',
             'val_min'          => 'nullable|numeric|min:0',
         ]);
 
@@ -107,11 +107,11 @@ class ProductoController extends Controller
             'ref_producto'     => 'nullable|string|max:50',
             'precio_lista'     => 'sometimes|numeric|min:0',
             'impuesto'         => 'nullable|numeric|min:0|max:1',
-            'utilidad'         => 'nullable|numeric|min:0|max:1',
+            'utilidad'         => 'nullable|numeric|min:0|max:5', // hasta 500 %
             'descuentopf'      => 'nullable|numeric|min:0|max:1',
             'descuentopp'      => 'nullable|numeric|min:0|max:1',
             'valor_descuento'  => 'nullable|numeric|min:0',
-            'docena'           => 'nullable|integer|min:1',
+            'docena'           => 'nullable|numeric|min:1|max:9999',
             'val_min'          => 'nullable|numeric|min:0',
         ]);
 

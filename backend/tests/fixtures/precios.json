@@ -457,5 +457,37 @@
         }
       ]
     }
+  },
+  {
+    "nombre": "Docena con decimales (bonificación tipo PREBEL 12,827), 2 unidades",
+    "items": [
+      {
+        "producto": {
+          "precio_lista": 30000,
+          "impuesto": 0.19,
+          "utilidad": 0.8,
+          "descuentopf": 0.5507,
+          "valor_descuento": 0,
+          "docena": 12.827,
+          "val_min": 20000
+        },
+        "cantidad": 2
+      }
+    ],
+    "carrito": {
+      "pct": 0,
+      "valor": 0
+    },
+    "esperado": {
+      "total": 45396.0,
+      "lineas": [
+        {
+          "total_final": 45396.0,
+          "iva": 7248.1,
+          "utilidad": 12927.97,
+          "bajo_minimo": false
+        }
+      ]
+    }
   }
 ]

@@ -233,7 +233,7 @@ async function guardar() {
           </FormField>
           <FormField id="utilidad" etiqueta="Utilidad" :error="error('utilidad')" ayuda="Ganancia que defines.">
             <div class="relative">
-              <input id="utilidad" v-model="form.utilidad" type="number" step="any" min="0" max="100" inputmode="decimal" placeholder="0" class="campo pr-9" :aria-describedby="describe('utilidad')" />
+              <input id="utilidad" v-model="form.utilidad" type="number" step="any" min="0" max="500" inputmode="decimal" placeholder="0" class="campo pr-9" :aria-describedby="describe('utilidad')" />
               <span class="pointer-events-none absolute inset-y-0 right-3.5 flex items-center text-mist-600">%</span>
             </div>
           </FormField>
@@ -256,7 +256,7 @@ async function guardar() {
             </div>
           </FormField>
           <FormField id="docena" etiqueta="Docena" :error="error('docena')" ayuda="Es 12 salvo promoción del proveedor.">
-            <input id="docena" v-model="form.docena" type="number" step="1" min="1" inputmode="numeric" class="campo" :aria-describedby="describe('docena')" />
+            <input id="docena" v-model="form.docena" type="number" step="any" min="1" inputmode="decimal" class="campo" :aria-describedby="describe('docena')" />
           </FormField>
           <FormField id="val_min" etiqueta="Valor mínimo de venta" :error="error('val_min')" ayuda="No debería ser menor al costo.">
             <div class="relative">

@@ -21,7 +21,7 @@ const redondear = (valor, decimales = 0) => {
 const num = (valor, porDefecto = 0) => (valor === null || valor === undefined || valor === '' ? porDefecto : Number(valor))
 
 export function costoNeto(producto) {
-  const docena = Math.max(1, Math.trunc(num(producto.docena, 12)))
+  const docena = Math.max(1, num(producto.docena, 12)) // admite decimales (bonificaciones)
   const base = num(producto.precio_lista) * (12 / docena) * (1 - num(producto.descuentopf))
   return Math.max(0, base - num(producto.valor_descuento))
 }

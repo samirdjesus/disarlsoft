@@ -29,7 +29,7 @@ final class CalculadoraPrecio
     /** Costo de una unidad sin IVA: lista × (12 ÷ docena) × (1 − pie de factura) − descuento en valor. */
     public static function costoNeto(array $producto): float
     {
-        $docena = max(1, (int) ($producto['docena'] ?? 12));
+        $docena = max(1.0, (float) ($producto['docena'] ?? 12)); // admite decimales (bonificaciones)
         $base = (float) $producto['precio_lista']
             * (12 / $docena)
             * (1 - (float) ($producto['descuentopf'] ?? 0));
