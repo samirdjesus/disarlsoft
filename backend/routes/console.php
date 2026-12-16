@@ -14,3 +14,10 @@ Schedule::command('respaldo:crear')
     ->dailyAt(config('respaldo.hora'))
     ->withoutOverlapping()
     ->onFailure(fn () => logger()->error('Falló la copia de seguridad diaria de la base de datos.'));
+
+// Notificaciones del banco: lee el buzón y valida los pagos por transferencia (además, la caja
+// revisa al instante mientras espera). Vence los pagos con más de 24 horas sin validar.
+Schedule::command('transferencias:revisar')
+    ->everyMinute()
+    ->withoutOverlapping()
+    ->runInBackground();

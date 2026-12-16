@@ -22,6 +22,8 @@ class ModulosPermisosSeeder extends Seeder
 
         // Ventas: 'aprobar' = autorizar ventas por debajo del valor mínimo de un producto
         'ventas' => ['Ventas', 'Ventas', ['ver', 'crear', 'editar', 'eliminar', 'aprobar']],
+        // Pagos por transferencia: ver = la lista y el informe; aprobar = validar o rechazar a mano
+        'pagos.transferencias' => ['Ventas', 'Pagos por transferencia', ['ver', 'aprobar', 'exportar']],
 
         // Compras
         'compras.facturas' => ['Compras', 'Facturas', ['ver', 'crear', 'editar', 'eliminar']],

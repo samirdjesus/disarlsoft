@@ -299,3 +299,65 @@ test('cerrarTodas detiene todo guardado pendiente', async () => {
   assert.equal(s.guardados.length, 0)
   assert.equal(v.entradas.value.length, 0)
 })
+// ─── Pago por transferencia: la venta espera la validación ──────────
+
+test('cobrar por transferencia deja la pestaña abierta en espera y sin guardado automático', async () => {
+  const s = servidor()
+  const v = crear(s)
+  await v.recuperar()
+  const entrada = v.activa.value
+  v.cambiar(entrada, (x) => agregarProducto(x, shampoo, 1), { inmediato: true })
+  await soltar()
+
+  s.respuestaCobro = { id_venta: 200, estado: 'por_validar', pago_transferencia: { id_pago: 7, estado: 'pendiente' } }
+  const r = await v.cobrar(entrada, { medioPago: 'transferencia' })
+
+  assert.equal(r.estado, 'por_validar')
+  assert.equal(s.cobros.at(-1).medio_pago, 'transferencia')
+  assert.equal(v.entradas.value.length, 1)
+  assert.deepEqual(entrada.esperando, { id_pago: 7, estado: 'pendiente' })
+
+  const guardadosAntes = s.guardados.length
+  v.cambiar(entrada, (x) => agregarProducto(x, crema, 1), { inmediato: true })
+  mock.timers.tick(5000)
+  await soltar()
+  assert.equal(s.guardados.length, guardadosAntes) // ya no se guarda: está esperando
+  await assert.rejects(() => v.descartar(entrada), /forma de pago/)
+})
+
+test('cobro mixto envía la parte transferida', async () => {
+  const s = servidor()
+  const v = crear(s)
+  await v.recuperar()
+  v.cambiar(v.activa.value, (x) => agregarProducto(x, shampoo, 1), { inmediato: true })
+  await soltar()
+  s.respuestaCobro = { id_venta: 200, estado: 'por_validar', pago_transferencia: { id_pago: 8, estado: 'pendiente' } }
+  await v.cobrar(v.activa.value, { medioPago: 'mixto', valorTransferencia: '5000', pago: 6000 })
+
+  assert.equal(s.cobros.at(-1).medio_pago, 'mixto')
+  assert.equal(s.cobros.at(-1).valor_transferencia, 5000)
+  assert.equal(s.cobros.at(-1).pago, 6000)
+})
+
+test('una venta que esperaba transferencia se recupera en espera; reanudar vuelve a guardar', async () => {
+  const s = servidor({ borradores: [{ ...borrador(90, 1, [[1, 2]]), estado: 'por_validar', pago_transferencia: { id_pago: 3, estado: 'dudoso' } }] })
+  const v = crear(s)
+  await v.recuperar()
+  const entrada = v.activa.value
+
+  assert.equal(entrada.esperando.estado, 'dudoso')
+  v.cambiar(entrada, (x) => cambiarCantidad(x, 1, 5))
+  mock.timers.tick(5000)
+  await soltar()
+  assert.equal(s.guardados.length, 0)
+
+  v.actualizarEspera(entrada, { estado: 'pendiente', motivo: null })
+  assert.equal(entrada.esperando.estado, 'pendiente')
+
+  v.reanudar(entrada)
+  assert.equal(entrada.esperando, null)
+  v.cambiar(entrada, (x) => cambiarCantidad(x, 1, 3))
+  mock.timers.tick(5000)
+  await soltar()
+  assert.equal(s.guardados.at(-1).id_venta, 90)
+})

@@ -42,6 +42,8 @@ const MOVIMIENTOS = [col('movimientos', 'Movimientos'), col('unidades_entrada', 
 
 const producto = [col('cod_producto', 'Código', 'texto'), col('nombre_producto', 'Producto', 'texto')]
 
+const ESTADOS_TRANSFERENCIA = { validado: 'Validado', dudoso: 'Dudoso', pendiente: 'Pendiente', no_validado: 'No validado' }
+
 // Cada familia: permiso, resumen (tarjetas) y vistas (pestañas). Una vista puede pedir otro permiso
 // (utilidad), no usar fechas (valorizado: es de hoy), traer parámetros fijos o un filtro de texto.
 export const INFORMES = {
@@ -130,6 +132,40 @@ export const INFORMES = {
       { clave: 'producto', texto: 'Por producto', ruta: 'reportes/traslados', params: { agrupar: 'producto' }, columnas: [...producto, ...TRASLADOS] },
     ],
   },
+  transferencias: {
+    titulo: 'Pagos por transferencia',
+    descripcion: 'Pagos por transferencia por fecha en que se registraron (sin los cancelados). Validado: confirmado con la notificación del banco o por una persona; dudoso: requiere revisión; no validado: vencido o rechazado.',
+    modulo: 'pagos.transferencias',
+    resumen: {
+      ruta: 'reportes/transferencias/resumen',
+      tarjetas: [
+        { campo: 'total_pagos', texto: 'Pagos', tipo: 'numero' },
+        { campo: 'valor_total', texto: 'Total', tipo: 'moneda' },
+        { campo: 'valor_validado', texto: 'Validado', tipo: 'moneda' },
+        { campo: 'valor_dudoso', texto: 'Dudoso', tipo: 'moneda' },
+        { campo: 'valor_no_validado', texto: 'No validado', tipo: 'moneda' },
+      ],
+    },
+    vistas: [
+      {
+        clave: 'estado', texto: 'Por estado', ruta: 'reportes/transferencias/estado',
+        columnas: [
+          col('estado', 'Estado', 'texto', { valores: ESTADOS_TRANSFERENCIA }),
+          col('pagos', 'Pagos'), col('valor', 'Valor', 'moneda'), col('automaticos', 'Validados solos'), col('manuales', 'Resueltos a mano'),
+        ],
+      },
+      {
+        clave: 'detalle', texto: 'Detalle', ruta: 'reportes/transferencias/detalle',
+        columnas: [
+          col('registrado', 'Registrado', 'texto'), col('doc_venta', 'Venta', 'texto'), col('cliente', 'Cliente', 'texto'),
+          col('valor', 'Valor', 'moneda'), col('estado', 'Estado', 'texto', { valores: ESTADOS_TRANSFERENCIA }),
+          col('forma_validacion', 'Cómo', 'texto', { valores: { automatica: 'Notificación del banco', manual: 'A mano' } }),
+          col('pagador', 'Quién transfirió', 'texto'), col('cajero', 'Cajero', 'texto'), col('validado_por', 'Revisó', 'texto'),
+          col('motivo', 'Motivo', 'texto'), col('almacen', 'Almacén', 'texto'),
+        ],
+      },
+    ],
+  },
   inventario: {
     titulo: 'Informes de inventario',
     descripcion: 'Valor de las existencias de hoy a costo de referencia (sin IVA) y resumen de movimientos del periodo.',
@@ -167,6 +203,7 @@ export const FAMILIA_POR_RUTA = {
   '/informes/devoluciones': 'devoluciones',
   '/informes/traslados': 'traslados',
   '/informes/inventario': 'inventario',
+  '/informes/transferencias': 'transferencias',
 }
 
 // ── Lógica pura ──

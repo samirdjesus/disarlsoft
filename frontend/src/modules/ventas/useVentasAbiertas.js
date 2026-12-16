@@ -12,7 +12,7 @@ import { crearAutoguardado } from './autoguardado.js'
 const LOTE_PRODUCTOS = 100 // el servidor atiende hasta 100 productos por consulta (ids=...)
 
 export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () => null, espera }) {
-  const entradas = ref([]) // cada una: { venta, numero, estado, detalle, bajoMinimo, perdida }
+  const entradas = ref([]) // cada una: { venta, numero, estado, detalle, bajoMinimo, perdida, esperando }
   const claveActiva = ref(null)
   const avisosRecuperacion = ref([]) // productos que ya no se pueden vender en borradores recuperados
   const autos = new Map() // clave de la venta → su guardado automático (no necesita ser reactivo)
@@ -23,7 +23,9 @@ export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () =>
 
   // ─── Alta y baja de pestañas ────────────────────────────────────
 
-  function registrar(venta) {
+  // esperando: el pago por transferencia que la venta espera (null si es una venta normal). Una venta
+  // que espera no se puede modificar: no tiene guardado automático.
+  function registrar(venta, { esperando = null } = {}) {
     // reactive(): los avisos del guardado automático modifican esta misma entrada y la pantalla se entera
     const entrada = reactive({
       venta,
@@ -32,8 +34,16 @@ export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () =>
       detalle: null,
       bajoMinimo: [], // ids de productos por debajo del valor mínimo (lo informa el servidor al guardar)
       perdida: false,
+      esperando,
     })
 
+    if (!esperando) activarGuardado(entrada)
+    entradas.value.push(entrada)
+    return entrada
+  }
+
+  function activarGuardado(entrada) {
+    const { venta } = entrada
     autos.set(
       venta.clave,
       crearAutoguardado({
@@ -53,9 +63,6 @@ export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () =>
         },
       }),
     )
-
-    entradas.value.push(entrada)
-    return entrada
   }
 
   function abrirNueva() {
@@ -106,7 +113,8 @@ export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () =>
     // Del más antiguo al más nuevo: las pestañas quedan en el orden en que se empezaron
     for (const borrador of [...borradores].reverse()) {
       const { venta, perdidos } = desdeBorrador(borrador, productos)
-      registrar(venta)
+      // La que espera una transferencia vuelve en espera (sin guardado: ya no se puede modificar)
+      registrar(venta, { esperando: borrador.estado === 'por_validar' ? (borrador.pago_transferencia ?? { estado: 'pendiente' }) : null })
       for (const p of perdidos) {
         avisosRecuperacion.value.push(
           `${p.nombre_producto ?? `El producto ${p.id_producto}`} ya no está disponible y se quitó de la venta.`,
@@ -141,7 +149,9 @@ export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () =>
   // ─── Cobrar y descartar ─────────────────────────────────────────
 
   // Guarda lo último, cobra y cierra la pestaña. Si algo falla, la venta sigue abierta y el error sube.
-  async function cobrar(entrada, { pago = null, autorizacion = null } = {}) {
+  // Con transferencia (toda o parte), el servidor deja la venta "por validar": la pestaña queda
+  // abierta, en espera, hasta que el pago se valide (o el cajero cambie la forma de pago).
+  async function cobrar(entrada, { pago = null, autorizacion = null, medioPago = 'efectivo', valorTransferencia = null } = {}) {
     const auto = autos.get(entrada.venta.clave)
 
     const guardada = await auto.guardarYa()
@@ -154,14 +164,35 @@ export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () =>
     const datos = { ...aPayload(entrada.venta), id_venta: auto.idVenta() }
     if (pago !== null && pago !== '') datos.pago = Number(pago)
     if (autorizacion) datos.autorizacion = autorizacion
+    if (medioPago !== 'efectivo') datos.medio_pago = medioPago
+    if (medioPago === 'mixto') datos.valor_transferencia = Number(valorTransferencia)
 
     const resultado = await api.cobrarVenta(datos)
-    quitar(entrada)
+    if (resultado.estado === 'por_validar') {
+      auto.cancelar()
+      autos.delete(entrada.venta.clave)
+      entrada.venta = { ...entrada.venta, id_venta: resultado.id_venta }
+      entrada.esperando = resultado.pago_transferencia
+    } else {
+      quitar(entrada)
+    }
     return resultado
+  }
+
+  // Lo que informa el servidor sobre el pago que espera una venta (la pantalla lo consulta seguido)
+  function actualizarEspera(entrada, pago) {
+    if (entrada.esperando) entrada.esperando = { ...entrada.esperando, ...pago }
+  }
+
+  // El cajero cambió la forma de pago: la venta volvió a ser un borrador y se puede modificar
+  function reanudar(entrada) {
+    entrada.esperando = null
+    activarGuardado(entrada)
   }
 
   // Descarta la venta completa, también en el servidor
   async function descartar(entrada) {
+    if (entrada.esperando) throw new Error('Esta venta espera una transferencia: primero cámbiale la forma de pago.')
     const auto = autos.get(entrada.venta.clave)
     await auto.guardarYa() // si había un guardado en marcha, que termine para conocer el id
     const id = auto.idVenta()
@@ -187,5 +218,6 @@ export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () =>
   return {
     entradas, activa, claveActiva, hayPendientes, avisosRecuperacion,
     abrirNueva, elegir, recuperar, cambiar, cobrar, descartar, quitar, guardarTodasYa, cerrarTodas,
+    actualizarEspera, reanudar,
   }
 }

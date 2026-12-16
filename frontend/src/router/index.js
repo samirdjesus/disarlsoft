@@ -9,6 +9,7 @@ const EstadoView = () => import('@/modules/shared/EstadoView.vue')
 const IMPLEMENTADAS = {
   '/ventas': () => import('@/modules/ventas/VentasView.vue'),
   '/ventas/vender': () => import('@/modules/ventas/VenderView.vue'),
+  '/ventas/transferencias': () => import('@/modules/ventas/PagosTransferenciaView.vue'),
   '/compras/ordenes': () => import('@/modules/compras/OrdenesView.vue'),
   '/compras/facturas': () => import('@/modules/compras/FacturasView.vue'),
   '/compras/recibir': () => import('@/modules/compras/RecibirView.vue'),
@@ -26,6 +27,7 @@ const IMPLEMENTADAS = {
   '/informes/devoluciones': () => import('@/modules/informes/InformeView.vue'),
   '/informes/traslados': () => import('@/modules/informes/InformeView.vue'),
   '/informes/inventario': () => import('@/modules/informes/InformeView.vue'),
+  '/informes/transferencias': () => import('@/modules/informes/InformeView.vue'),
   '/admin/productos': () => import('@/modules/productos/ProductosView.vue'),
   '/admin/marcas': () => import('@/modules/marcas/MarcasView.vue'),
   '/admin/lineas': () => import('@/modules/lineas/LineasView.vue'),

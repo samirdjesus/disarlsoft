@@ -197,6 +197,40 @@ schtasks /Run /TN "Disarlsoft respaldo"
 3. `https://disarbel.duckdns.org:8081` abre con candado; `http://10.144.137.164:8081` redirige a esa dirección; `http://10.144.137.164:8080` no responde desde otro equipo.
 4. Entrar con el administrador y probar una operación.
 
+## Validación de pagos por transferencia (Bancolombia)
+Las ventas por transferencia esperan la **notificación de Bancolombia** en un buzón dedicado (`validadorpago@gmail.com`). Solo valen correos con **firma digital (DKIM) válida del banco**; la foto del comprobante es solo evidencia.
+
+**1. Reenvío AUTOMÁTICO (no manual) desde la cuenta que recibe las notificaciones** (`disarbel2015@gmail.com`). Un reenvío manual («Fwd:») pierde la firma del banco y no sirve.
+- Configuración → *Reenvío y correo POP/IMAP* → *Añadir una dirección de reenvío* → el buzón dedicado (confirmar con el código).
+- Filtro: *De* `alertasynotificaciones@an.notificacionesbancolombia.com` → *Reenviar a* el buzón dedicado.
+- Comprobar con la primera notificación reenviada: en el buzón dedicado, ⋮ → *Mostrar original*: `Authentication-Results` de `mx.google.com` debe decir `dkim=pass header.i=@…notificacionesbancolombia.com`. Si el dominio fuera otro, ajustarlo en `TRANSFERENCIAS_DOMINIOS_FIRMA`.
+
+**2. Buzón dedicado:** activar la *verificación en dos pasos* y crear una **contraseña de aplicación** (Cuenta de Google → Seguridad → Contraseñas de aplicaciones). Esa clave solo sirve para leer el correo.
+
+**3. `backend\.env`** (nunca en git):
+```
+TRANSFERENCIAS_IMAP_USUARIO=validadorpago@gmail.com
+TRANSFERENCIAS_IMAP_CONTRASENA=la-contraseña-de-aplicación
+TRANSFERENCIAS_CUENTA=0331
+```
+`TRANSFERENCIAS_CUENTA` son los últimos dígitos de la cuenta que recibe los pagos: transferencias a otra cuenta no validan ventas. Luego `& $php artisan config:cache`.
+
+**4. PHP 8.3** (`c:\wamp64\bin\php\php8.3.28\php.ini`): la lectura del correo necesita las extensiones `iconv`, `libxml`, `zip`, `mbstring`, `openssl` y `fileinfo` (verificar con `& $php -m`).
+
+**5. Permiso y roles:** `& $php artisan db:seed --class=ModulosPermisosSeeder --force` crea el permiso *Pagos por transferencia* (ver, aprobar, exportar). Darlo en *Roles y permisos* a quien valida a mano; el cajero solo necesita *Ventas*. Nadie valida un pago que registró él mismo (salvo un administrador).
+
+**6. Tarea cada minuto** (consola de administrador). Crear `C:\sistemas\tareas-disarlsoft\transferencias.bat`:
+```bat
+@echo off
+"C:\wamp64\bin\php\php8.3.28\php.exe" "C:\sistemas\disarlsoft\backend\artisan" transferencias:revisar >> "C:\sistemas\disarlsoft\backend\storage\logs\transferencias.log" 2>&1
+```
+```powershell
+schtasks /Create /TN "Disarlsoft transferencias" /SC MINUTE /MO 1 /RU SYSTEM /TR "C:\sistemas\tareas-disarlsoft\transferencias.bat"
+```
+Además, mientras una caja espera, la pantalla pide revisar el correo cada pocos segundos (el servidor lee el buzón como mucho una vez cada 10 s). A las 24 horas sin validar, el pago queda *no validado* (se puede validar a mano después).
+
+**7. Probar:** `& $php artisan transferencias:revisar` debe decir `Notificaciones nuevas: N` (no un error de conexión). Hacer una venta por transferencia pequeña y verla validarse sola.
+
 ## Trabajar sin internet (en la oficina)
 Sin internet el nombre `disarbel.duckdns.org` no se resuelve. En cada **PC fijo** de la oficina (no en portátiles que salen), una vez, como administrador:
 ```powershell
@@ -214,6 +248,7 @@ cd C:\sistemas\disarlsoft\backend
 git pull
 & $php C:\ProgramData\ComposerSetup\bin\composer.phar install --no-dev --optimize-autoloader
 & $php artisan migrate --force
+& $php artisan db:seed --class=ModulosPermisosSeeder --force   # si hay módulos o permisos nuevos (no duplica)
 & $php artisan config:cache
 & $php artisan route:cache
 & $php artisan view:cache

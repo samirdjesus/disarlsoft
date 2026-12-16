@@ -95,7 +95,7 @@ class AlmacenController extends Controller
             'tomas de inventario abiertas' => $contar('tomas_inventario', fn ($q) => $q->where('id_almacen', $id)->where('estado', 'abierta')),
             'órdenes de compra abiertas' => $contar('ordenes_compra', fn ($q) => $q->where('id_almacen', $id)->where('estado', 'abierta')),
             'facturas por recibir' => $contar('facturas', fn ($q) => $q->where('id_almacen', $id)->where('estado', 'registrada')),
-            'ventas sin cobrar' => $contar('ventas_cabecera', fn ($q) => $q->where('id_almacen', $id)->where('estado', 'borrador')->whereNull('deleted_at')),
+            'ventas sin cobrar o esperando transferencia' => $contar('ventas_cabecera', fn ($q) => $q->where('id_almacen', $id)->whereIn('estado', ['borrador', 'por_validar'])->whereNull('deleted_at')),
             'ajustes por aprobar' => $contar('ajustes_inventario', fn ($q) => $q->where('id_almacen', $id)->where('estado', 'pendiente')),
         ];
 

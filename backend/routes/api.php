@@ -15,12 +15,14 @@ use App\Http\Controllers\Api\MarcaController;
 use App\Http\Controllers\Api\MotivoDevolucionController;
 use App\Http\Controllers\Api\NovedadController;
 use App\Http\Controllers\Api\OrdenCompraController;
+use App\Http\Controllers\Api\PagoTransferenciaController;
 use App\Http\Controllers\Api\ProductoController;
 use App\Http\Controllers\Api\ProveedorController;
 use App\Http\Controllers\Api\RecepcionCompraController;
 use App\Http\Controllers\Api\ReporteComprasController;
 use App\Http\Controllers\Api\ReporteDevolucionesController;
 use App\Http\Controllers\Api\ReporteInventarioController;
+use App\Http\Controllers\Api\ReporteTransferenciasController;
 use App\Http\Controllers\Api\ReporteTrasladosController;
 use App\Http\Controllers\Api\ReporteVentasController;
 use App\Http\Controllers\Api\RolController;
@@ -138,6 +140,21 @@ Route::middleware(['auth:api', 'activo', 'almacen'])->group(function () {
     Route::middleware('permiso:ventas,crear')->post('ventas/borrador', [VentaController::class, 'guardarBorrador']);
     Route::middleware('permiso:ventas,crear')->delete('ventas/borrador/{id}', [VentaController::class, 'eliminarBorrador']);
     Route::middleware('permiso:ventas,crear')->post('ventas/cobrar', [VentaController::class, 'cobrar']);
+
+    // ── Pagos por transferencia ───────────────────────────
+    // El cajero (ventas:crear) espera, revisa y sube el comprobante de los suyos; quien tiene
+    // pagos.transferencias:aprobar valida o rechaza a mano (nunca lo que registró él mismo, salvo un admin).
+    Route::prefix('pagos-transferencia')->group(function () {
+        Route::middleware('permiso:pagos.transferencias,ver')->get('/', [PagoTransferenciaController::class, 'index']);
+        Route::middleware('permiso:ventas|pagos.transferencias,ver')->get('/{id}', [PagoTransferenciaController::class, 'show'])->whereNumber('id');
+        Route::middleware(['permiso:ventas|pagos.transferencias,ver', 'throttle:30,1'])->post('/revisar', [PagoTransferenciaController::class, 'revisar']);
+        Route::middleware('permiso:ventas,crear')->post('/{id}/comprobante', [PagoTransferenciaController::class, 'subirComprobante'])->whereNumber('id');
+        Route::middleware('permiso:ventas|pagos.transferencias,ver')->get('/{id}/comprobante', [PagoTransferenciaController::class, 'verComprobante'])->whereNumber('id');
+        Route::middleware('permiso:ventas,crear')->post('/{id}/cancelar', [PagoTransferenciaController::class, 'cancelar'])->whereNumber('id');
+        Route::middleware('permiso:pagos.transferencias,aprobar')->get('/{id}/candidatas', [PagoTransferenciaController::class, 'candidatas'])->whereNumber('id');
+        Route::middleware('permiso:pagos.transferencias,aprobar')->post('/{id}/validar', [PagoTransferenciaController::class, 'validar'])->whereNumber('id');
+        Route::middleware('permiso:pagos.transferencias,aprobar')->post('/{id}/rechazar', [PagoTransferenciaController::class, 'rechazar'])->whereNumber('id');
+    });
     Route::middleware('permiso:ventas,eliminar')->post('ventas/{id}/anular', [VentaController::class, 'anular']);
 
     // ── Compras ──────────────────────────────────────────
@@ -244,6 +261,12 @@ Route::middleware(['auth:api', 'activo', 'almacen'])->group(function () {
     });
 
     Route::middleware('permiso:informes.traslados,ver')->get('reportes/traslados', [ReporteTrasladosController::class, 'general']);
+
+    Route::middleware('permiso:pagos.transferencias,ver')->prefix('reportes/transferencias')->group(function () {
+        Route::get('resumen', [ReporteTransferenciasController::class, 'resumen']);
+        Route::get('estado', [ReporteTransferenciasController::class, 'porEstado']);
+        Route::get('detalle', [ReporteTransferenciasController::class, 'detalle']);
+    });
 
     Route::middleware('permiso:informes.inventario,ver')->prefix('reportes/inventario')->group(function () {
         Route::get('valorizado', [ReporteInventarioController::class, 'valorizado']);

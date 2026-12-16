@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\PagoTransferencia;
 use App\Models\Producto;
 use App\Models\Usuario;
 use App\Models\VentaCabecera;
 use App\Services\CalculadoraPrecio;
+use App\Services\CierreVenta;
 use App\Services\Inventario;
+use App\Services\ValidadorTransferencias;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -81,7 +84,8 @@ class VentaController extends Controller
     public function borradores(Request $request): JsonResponse
     {
         $borradores = VentaCabecera::with(['detalles.producto:id_producto,cod_producto,tam_producto', 'cliente:id_cliente,nombre_cliente,identificacion'])
-            ->where('estado', 'borrador')
+            ->with('pagoTransferencia:id_pago,id_venta,estado,motivo,valor,vence_at,comprobante')
+            ->whereIn('estado', ['borrador', 'por_validar']) // las que esperan transferencia siguen abiertas en caja
             ->where('id_usuario', $request->user()->id_usuario)
             ->orderByDesc('updated_at')
             ->limit(20)
@@ -115,7 +119,9 @@ class VentaController extends Controller
                 if (! $cabecera || $cabecera->estado !== 'borrador') {
                     DB::rollBack();
 
-                    return response()->json(['message' => 'Este borrador no existe o ya fue cobrado.'], 422);
+                    return response()->json(['message' => $cabecera?->estado === 'por_validar'
+                        ? 'Esta venta espera la validación de una transferencia: no se puede modificar.'
+                        : 'Este borrador no existe o ya fue cobrado.'], 422);
                 }
 
                 // Un borrador solo lo toca quien lo creó (o un administrador). Se responde con
@@ -188,10 +194,25 @@ class VentaController extends Controller
         $idVendedor = $this->resolverVendedor($request, $idAlmacen);
         [$items, $productos] = $this->prepararItems($request);
         $calculo = $this->calcular($request, $items);
+        $total = (float) $calculo['total'];
 
-        $pago = $request->filled('pago') ? (float) $request->pago : $calculo['total'];
-        if ($pago + 0.001 < $calculo['total']) {
-            throw ValidationException::withMessages(['pago' => 'El pago es menor al total de la venta.']);
+        // Medio de pago. Con transferencia (toda o parte) la venta no se cierra hasta validar el pago.
+        $medio = $request->input('medio_pago', 'efectivo');
+        $transferencia = match ($medio) {
+            'transferencia' => $total,
+            'mixto' => round((float) $request->valor_transferencia, 2),
+            default => 0.0,
+        };
+        if ($medio === 'mixto' && ($transferencia <= 0 || $transferencia >= $total)) {
+            throw ValidationException::withMessages(['valor_transferencia' => 'En un pago mixto, la transferencia debe ser mayor que cero y menor que el total.']);
+        }
+
+        $efectivoNecesario = round($total - $transferencia, 2);
+        $efectivoRecibido = $medio === 'transferencia' ? 0.0 : ($request->filled('pago') ? (float) $request->pago : $efectivoNecesario);
+        if ($efectivoRecibido + 0.001 < $efectivoNecesario) {
+            throw ValidationException::withMessages(['pago' => $medio === 'mixto'
+                ? 'El efectivo recibido es menor a la parte que se paga en efectivo.'
+                : 'El pago es menor al total de la venta.']);
         }
 
         // Vender por debajo del valor mínimo exige que un administrador lo autorice
@@ -210,32 +231,32 @@ class VentaController extends Controller
             $idAutoriza = $this->validarAutorizacion($request, $request->autorizacion, $idAlmacen);
         }
 
+        $conTransferencia = $transferencia > 0;
+        $idUsuario = $request->user()->id_usuario;
+
         DB::beginTransaction();
         try {
-            // Advisory lock: doc_venta secuencial sin huecos ni duplicados aunque dos cajeros cobren a la vez
-            DB::statement('SELECT pg_advisory_xact_lock(12345)');
-
-            // Se consideran TODOS los documentos usados (anulados incluidos): un número nunca se reutiliza
-            $nextDoc = (VentaCabecera::withTrashed()->whereNotNull('doc_venta')->max('doc_venta') ?? 0) + 1;
-
             $datos = $this->datosCabecera($request, $calculo, $idVendedor) + [
-                'doc_venta' => $nextDoc,
-                'estado' => 'pagada',
-                'pago' => $pago,
+                'estado' => $conTransferencia ? 'por_validar' : 'borrador', // CierreVenta la deja pagada
+                'medio_pago' => $medio,
+                'valor_transferencia' => $transferencia,
+                'pago' => round($efectivoRecibido + $transferencia, 2),
                 'id_usuario_autoriza' => $idAutoriza,
                 'updated_at' => now(),
             ];
 
             if ($request->filled('id_venta')) {
-                $cabecera = VentaCabecera::find($request->id_venta);
+                $cabecera = VentaCabecera::lockForUpdate()->find($request->id_venta);
 
                 if (! $cabecera || $cabecera->estado !== 'borrador') {
                     DB::rollBack();
 
-                    return response()->json(['message' => 'Esta venta ya fue cobrada o no existe.'], 422);
+                    return response()->json(['message' => $cabecera?->estado === 'por_validar'
+                        ? 'Esta venta ya está esperando la validación de una transferencia.'
+                        : 'Esta venta ya fue cobrada o no existe.'], 422);
                 }
 
-                if (! $request->user()->esAdmin() && (int) $cabecera->id_usuario !== (int) $request->user()->id_usuario) {
+                if (! $request->user()->esAdmin() && (int) $cabecera->id_usuario !== (int) $idUsuario) {
                     DB::rollBack();
 
                     return response()->json(['message' => 'Este borrador pertenece a otro usuario.'], 403);
@@ -251,37 +272,66 @@ class VentaController extends Controller
                 $cabecera->detalles()->create($this->datosDetalle($item, $calculo['lineas'][$i], $productos[$item['id_producto']]));
             }
 
-            // ─ Descontar inventario y dejar rastro (Services\Inventario; las ventas pueden dejar negativos) ─
-            $advertencias = [];
-            $porProducto = collect($items)->sortBy('id_producto'); // orden fijo de bloqueo
-            foreach ($porProducto as $item) {
-                $movimiento = Inventario::mover($idAlmacen, (int) $item['id_producto'], -(float) $item['cantidad'], 'salida',
-                    $request->user()->id_usuario, 'V-'.$nextDoc, 'Venta POS #'.$nextDoc, permitirNegativo: true);
+            if ($conTransferencia) {
+                $pago = PagoTransferencia::create([
+                    'id_venta' => $cabecera->id_venta,
+                    'id_almacen' => $idAlmacen,
+                    'valor' => $transferencia,
+                    'estado' => 'pendiente',
+                    'id_usuario_solicita' => $idUsuario,
+                    'vence_at' => now()->addHours((int) config('transferencias.horas_vencimiento')),
+                ]);
+                DB::commit();
 
-                if ((float) $movimiento->stock_nuevo < 0) {
-                    $advertencias[] = "«{$productos[$item['id_producto']]->nombre_producto}» quedó con existencias negativas ({$movimiento->stock_nuevo}).";
-                }
+                // Si la notificación ya había llegado (el cliente transfirió antes), se valida en el acto
+                ValidadorTransferencias::procesar();
+
+                return response()->json($this->estadoEspera($pago->fresh(), $calculo, $efectivoRecibido, $efectivoNecesario), 202);
             }
 
+            $cierre = CierreVenta::cerrar($cabecera, $idUsuario);
             DB::commit();
 
             return response()->json([
                 'id_venta' => $cabecera->id_venta,
-                'doc_venta' => $cabecera->doc_venta,
+                'doc_venta' => $cierre['doc_venta'],
                 'estado' => 'pagada',
+                'medio_pago' => 'efectivo',
                 'subtotal' => $calculo['subtotal'],
-                'total' => $calculo['total'],
-                'pago' => $pago,
-                'cambio' => round($pago - $calculo['total'], 2),
-                'advertencias' => $advertencias,
+                'total' => $total,
+                'pago' => $efectivoRecibido,
+                'cambio' => round($efectivoRecibido - $total, 2),
+                'advertencias' => $cierre['advertencias'],
             ], 201);
 
         } catch (\Exception $e) {
-            DB::rollBack();
+            if (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
             Log::error('[VentaController@cobrar]', ['error' => $e->getMessage()]);
 
             return response()->json(['message' => 'Error al procesar la venta'], 500);
         }
+    }
+
+    /** Respuesta de una venta que espera (o acaba de obtener) la validación de su transferencia. */
+    private function estadoEspera(PagoTransferencia $pago, array $calculo, float $efectivoRecibido, float $efectivoNecesario): array
+    {
+        $venta = VentaCabecera::find($pago->id_venta);
+
+        return [
+            'id_venta' => $venta->id_venta,
+            'doc_venta' => $venta->doc_venta,
+            'estado' => $venta->estado, // por_validar, o pagada si ya se validó
+            'medio_pago' => $venta->medio_pago,
+            'subtotal' => $calculo['subtotal'],
+            'total' => (float) $calculo['total'],
+            'valor_transferencia' => (float) $pago->valor,
+            'efectivo' => $efectivoNecesario,
+            'cambio' => round($efectivoRecibido - $efectivoNecesario, 2),
+            'pago_transferencia' => $pago->only(['id_pago', 'estado', 'motivo', 'vence_at']),
+            'advertencias' => [],
+        ];
     }
 
     // ─── Anular una venta pagada: devuelve el inventario ───
@@ -366,6 +416,8 @@ class VentaController extends Controller
 
         if ($cobrando) {
             $reglas['pago'] = 'nullable|numeric|min:0';
+            $reglas['medio_pago'] = 'nullable|in:efectivo,transferencia,mixto';
+            $reglas['valor_transferencia'] = 'required_if:medio_pago,mixto|nullable|numeric|min:0.01|max:999999999';
             $reglas['autorizacion'] = 'nullable|array';
             $reglas['autorizacion.nom_usuario'] = 'required_with:autorizacion|string';
             $reglas['autorizacion.contrasena'] = 'required_with:autorizacion|string';

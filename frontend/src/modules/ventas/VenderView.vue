@@ -15,6 +15,8 @@ import { useVentasAbiertas } from './useVentasAbiertas'
 import BuscadorProductos from './BuscadorProductos.vue'
 import SelectorCliente from './SelectorCliente.vue'
 import CobroModal from './CobroModal.vue'
+import EsperaTransferencia from './EsperaTransferencia.vue'
+import { ESTADOS_PAGO } from './pagos'
 
 const auth = useAuthStore()
 const idAlmacen = computed(() => auth.almacenActivo?.id_almacen ?? null)
@@ -96,7 +98,7 @@ onBeforeRouteLeave(async () => {
 
 const resumen = computed(() => (activa.value ? totales(activa.value.venta) : null))
 const vacia = computed(() => !activa.value || estaVacia(activa.value.venta))
-const bloqueada = computed(() => !activa.value || activa.value.perdida || cobrando.value)
+const bloqueada = computed(() => !activa.value || activa.value.perdida || !!activa.value.esperando || cobrando.value)
 
 const ESTADOS = {
   guardado: { texto: 'Guardado', clase: 'bg-jade-100 text-jade-700' },
@@ -244,11 +246,23 @@ function abrirCobro() {
   cobroAbierto.value = true
 }
 
-async function confirmarCobro({ pago, autorizacion }) {
+async function confirmarCobro({ pago, autorizacion, medioPago, valorTransferencia, comprobante }) {
   cobrando.value = true
   errorCobro.value = ''
+  const entrada = activa.value
   try {
-    resultadoCobro.value = await ventas.cobrar(activa.value, { pago, autorizacion })
+    const resultado = await ventas.cobrar(entrada, { pago, autorizacion, medioPago, valorTransferencia })
+    const idPago = resultado.pago_transferencia?.id_pago
+    if (idPago && comprobante) {
+      // El comprobante es evidencia: si no sube, el pago se valida igual con la notificación del banco
+      api.subirComprobante(idPago, comprobante).catch((e) => (errorEspera.value = `No se pudo guardar el comprobante. ${mensajeError(e)}`))
+    }
+    if (resultado.estado === 'por_validar') {
+      cobroAbierto.value = false // la venta queda en espera en su pestaña
+      revisarPagos()
+    } else {
+      resultadoCobro.value = resultado
+    }
   } catch (e) {
     const datos = e.response?.data
     if (e.response?.status === 422 && datos?.requiere_autorizacion) {
@@ -261,6 +275,59 @@ async function confirmarCobro({ pago, autorizacion }) {
   } finally {
     cobrando.value = false
   }
+}
+
+// ─── Ventas que esperan la validación de su transferencia ─────────
+// Mientras haya alguna, se pide al servidor que lea el correo del banco (él limita a una lectura
+// cada pocos segundos para todos) y se consulta el estado de cada pago.
+
+const revisando = ref(false)
+const procesandoEspera = ref(false)
+const errorEspera = ref('')
+const esperando = computed(() => entradas.value.filter((e) => e.esperando && e.esperando.id_pago && e.esperando.estado !== 'validado'))
+let temporizadorEspera = null
+
+async function revisarPagos({ leerCorreo = true } = {}) {
+  if (revisando.value || !esperando.value.length) return
+  revisando.value = true
+  try {
+    if (leerCorreo) await api.revisarTransferencias()
+    for (const e of [...esperando.value]) {
+      const pago = await api.consultarPagoTransferencia(e.esperando.id_pago)
+      ventas.actualizarEspera(e, pago)
+    }
+    errorEspera.value = ''
+  } catch (e) {
+    errorEspera.value = `No se pudo consultar el pago. ${mensajeError(e)}`
+  } finally {
+    revisando.value = false
+  }
+}
+
+watch(() => esperando.value.length, (n) => {
+  clearInterval(temporizadorEspera)
+  temporizadorEspera = n ? setInterval(() => revisarPagos(), 8000) : null
+})
+onBeforeUnmount(() => clearInterval(temporizadorEspera))
+
+async function cambiarFormaPago() {
+  const entrada = activa.value
+  procesandoEspera.value = true
+  errorEspera.value = ''
+  try {
+    await api.cancelarPagoTransferencia(entrada.esperando.id_pago)
+    ventas.reanudar(entrada) // vuelve a ser editable y se puede cobrar de otra forma
+  } catch (e) {
+    errorEspera.value = mensajeError(e)
+    revisarPagos({ leerCorreo: false }) // quizá ya se validó
+  } finally {
+    procesandoEspera.value = false
+  }
+}
+
+function cerrarValidada() {
+  ventas.quitar(activa.value)
+  nextTick(() => buscador.value?.enfocar())
 }
 
 function cerrarCobro() {
@@ -330,7 +397,14 @@ function atajos(evento) {
               ]"
               @click="elegirPestana(e)"
             >
-              <span class="block">Venta {{ e.numero }}</span>
+              <span class="block">
+                Venta {{ e.numero }}
+                <span
+                  v-if="e.esperando"
+                  class="ml-1 rounded-full px-1.5 py-0.5 text-xs font-semibold"
+                  :class="e.esperando.estado === 'validado' ? 'bg-jade-100 text-jade-700' : e.esperando.estado === 'pendiente' ? 'bg-honey-100 text-honey-700' : 'bg-crimson-100 text-crimson-700'"
+                >{{ ESTADOS_PAGO[e.esperando.estado]?.corto ?? 'Esperando pago' }}</span>
+              </span>
               <span class="block text-xs text-mist-600">
                 {{ e.venta.items.length }} {{ e.venta.items.length === 1 ? 'producto' : 'productos' }}
                 · {{ formatoMoneda(totales(e.venta).total) }}
@@ -514,18 +588,30 @@ function atajos(evento) {
               </div>
             </dl>
 
-            <button type="button" class="btn-primario w-full py-3.5 text-base" :disabled="vacia || bloqueada" @click="abrirCobro">
-              Cobrar <span class="text-sm font-normal opacity-80">(F9)</span>
-            </button>
-            <button
-              type="button"
-              class="w-full rounded-lg py-2 text-sm font-semibold text-crimson-700 hover:bg-crimson-100 disabled:opacity-60"
-              :disabled="bloqueada"
-              @click="descartarAbierto = true"
-            >
-              Descartar esta venta
-            </button>
-            <p class="text-center text-xs text-mist-600">F2 vuelve al buscador · La venta se guarda sola</p>
+            <EsperaTransferencia
+              v-if="activa.esperando"
+              :esperando="activa.esperando"
+              :revisando="revisando"
+              :procesando="procesandoEspera"
+              :error="errorEspera"
+              @revisar="revisarPagos()"
+              @cambiar-pago="cambiarFormaPago"
+              @cerrar="cerrarValidada"
+            />
+            <template v-else>
+              <button type="button" class="btn-primario w-full py-3.5 text-base" :disabled="vacia || bloqueada" @click="abrirCobro">
+                Cobrar <span class="text-sm font-normal opacity-80">(F9)</span>
+              </button>
+              <button
+                type="button"
+                class="w-full rounded-lg py-2 text-sm font-semibold text-crimson-700 hover:bg-crimson-100 disabled:opacity-60"
+                :disabled="bloqueada"
+                @click="descartarAbierto = true"
+              >
+                Descartar esta venta
+              </button>
+              <p class="text-center text-xs text-mist-600">F2 vuelve al buscador · La venta se guarda sola</p>
+            </template>
           </aside>
         </div>
       </template>

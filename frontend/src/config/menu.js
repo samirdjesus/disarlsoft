@@ -7,6 +7,7 @@ export const MENU = [
     items: [
       { nombre: 'Vender', ruta: '/ventas/vender', modulo: 'ventas', accion: 'crear' },
       { nombre: 'Ventas realizadas', ruta: '/ventas', modulo: 'ventas' },
+      { nombre: 'Pagos por transferencia', ruta: '/ventas/transferencias', modulo: 'pagos.transferencias' },
     ],
   },
   {
@@ -41,6 +42,7 @@ export const MENU = [
     items: [
       { nombre: 'Ventas', ruta: '/informes/ventas', modulo: 'informes.ventas' },
       { nombre: 'Compras', ruta: '/informes/compras', modulo: 'informes.compras' },
+      { nombre: 'Transferencias', ruta: '/informes/transferencias', modulo: 'pagos.transferencias' },
       { nombre: 'Devoluciones', ruta: '/informes/devoluciones', modulo: 'informes.devoluciones' },
       { nombre: 'Traslados', ruta: '/informes/traslados', modulo: 'informes.traslados' },
       { nombre: 'Inventario', ruta: '/informes/inventario', modulo: 'informes.inventario' },

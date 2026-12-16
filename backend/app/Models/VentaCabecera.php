@@ -21,11 +21,18 @@ class VentaCabecera extends Model
         'doc_venta', 'id_almacen', 'id_vendedor', 'id_usuario', 'id_usuario_autoriza', 'id_cliente',
         'fecha_venta', 'hora_venta', 'subtotal',
         'descuento_porcentaje', 'descuento_valor', 'total', 'pago', 'estado',
+        'medio_pago', 'valor_transferencia',
     ];
 
     protected $casts = [
         'fecha_venta' => 'date',
     ];
+
+    /** El pago por transferencia que espera validación (o que la validó). */
+    public function pagoTransferencia()
+    {
+        return $this->hasOne(PagoTransferencia::class, 'id_venta', 'id_venta')->latestOfMany('id_pago');
+    }
 
     public function detalles()
     {
