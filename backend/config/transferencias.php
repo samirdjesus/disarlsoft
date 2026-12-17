@@ -30,6 +30,14 @@ return [
     // Horas para validar antes de que el pago quede "no validado"
     'horas_vencimiento' => (int) env('TRANSFERENCIAS_HORAS_VENCIMIENTO', 24),
 
+    // Lectura del comprobante (Tesseract, local). Solo sugiere y avisa: siempre valida una persona.
+    // En Windows: TRANSFERENCIAS_TESSERACT="C:/Program Files/Tesseract-OCR/tesseract.exe"
+    'ocr' => [
+        'tesseract' => env('TRANSFERENCIAS_TESSERACT', 'tesseract'),
+        'idioma' => env('TRANSFERENCIAS_OCR_IDIOMA', 'spa'),
+        'psm' => (int) env('TRANSFERENCIAS_OCR_PSM', 6),
+    ],
+
     // Fotos de los comprobantes (disco privado, nunca público)
     'disco_comprobantes' => env('TRANSFERENCIAS_DISCO', 'local'),
 ];

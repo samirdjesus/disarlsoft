@@ -13,8 +13,11 @@ class NotificacionBanco extends Model
 
     protected $fillable = [
         'message_id', 'banco', 'remitente', 'recibido_at', 'firma_valida', 'firma_detalle',
-        'valor', 'pagador', 'cuenta', 'transferencia_at', 'estado',
+        'valor', 'pagador', 'cuenta', 'transferencia_at', 'estado', 'texto',
     ];
+
+    // El texto del correo solo se usa para comparar con el comprobante
+    protected $hidden = ['texto'];
 
     protected $casts = [
         'firma_valida' => 'boolean',

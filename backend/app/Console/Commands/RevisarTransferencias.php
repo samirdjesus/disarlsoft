@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\LecturaComprobante;
 use App\Services\LectorCorreoBanco;
 use App\Services\ValidadorTransferencias;
 use Illuminate\Console\Attributes\Description;
@@ -32,6 +33,16 @@ class RevisarTransferencias extends Command
 
         $r = ValidadorTransferencias::procesar();
         $this->info("Validados: {$r['validados']} · dudosos: {$r['dudosos']} · vencidos: {$r['vencidos']}");
+
+        // Después de validar (el OCR tarda): comprobantes subidos que aún no se leen. Solo sugieren; nunca validan.
+        try {
+            $leidos = LecturaComprobante::pendientes();
+            if ($leidos > 0) {
+                $this->line("Comprobantes leídos: {$leidos}");
+            }
+        } catch (\Throwable $e) {
+            logger()->warning('[Transferencias] No se pudieron leer comprobantes', ['error' => $e->getMessage()]);
+        }
 
         return $estado;
     }

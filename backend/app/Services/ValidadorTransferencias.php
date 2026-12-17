@@ -55,6 +55,8 @@ final class ValidadorTransferencias
             'cuenta' => $datos['cuenta'] ?? null,
             'transferencia_at' => $datos['fecha_hora'] ?? null,
             'estado' => $estado,
+            // Texto plano del correo: ahí se busca el número que muestre el comprobante
+            'texto' => mb_substr(trim((string) preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($cuerpo), ENT_QUOTES | ENT_HTML5, 'UTF-8'))), 0, 5000),
         ]);
     }
 

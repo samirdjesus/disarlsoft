@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\NotificacionBanco;
 use App\Models\PagoTransferencia;
+use App\Services\LecturaComprobante;
 use App\Services\LectorCorreoBanco;
 use App\Services\ValidadorTransferencias;
 use Illuminate\Http\JsonResponse;
@@ -101,7 +102,11 @@ class PagoTransferenciaController extends Controller
         if ($pago->comprobante) {
             $disco->delete($pago->comprobante);
         }
-        $pago->update(['comprobante' => $ruta]);
+        // Un comprobante nuevo se vuelve a leer (transferencias:revisar o al abrir la comparación)
+        $pago->update([
+            'comprobante' => $ruta, 'comprobante_lectura' => null, 'comprobante_datos' => null, 'comprobante_texto' => null,
+            'comprobante_detalle' => null, 'comprobante_leido_at' => null, 'id_usuario_comprobante' => null,
+        ]);
 
         return response()->json(['ok' => true, 'tiene_comprobante' => true]);
     }
@@ -118,15 +123,47 @@ class PagoTransferenciaController extends Controller
     // GET pagos-transferencia/{id}/candidatas: notificaciones que podrían respaldarlo (para validar a mano)
     public function candidatas(Request $request, int $id): JsonResponse
     {
-        $pago = $this->autorizado($request, $id);
-        $valor = (float) $pago->valor;
+        return response()->json(LecturaComprobante::candidatas($this->autorizado($request, $id))->makeHidden('texto'));
+    }
 
-        return response()->json(NotificacionBanco::whereIn('estado', ['disponible', 'sospechosa'])
-            ->whereBetween('valor', [$valor * 0.95, $valor * 1.05])
-            ->where('transferencia_at', '>=', $pago->created_at->copy()->subHours(6))
-            ->orderBy('transferencia_at')
-            ->limit(30)
-            ->get(['id_notificacion', 'valor', 'pagador', 'cuenta', 'transferencia_at', 'recibido_at', 'firma_valida', 'firma_detalle', 'estado']));
+    /**
+     * GET pagos-transferencia/{id}/comparacion: lo que dice el comprobante frente a cada notificación
+     * candidata y la que sugiere. Solo ayuda a decidir: valida siempre una persona.
+     */
+    public function comparacion(Request $request, int $id): JsonResponse
+    {
+        return response()->json(LecturaComprobante::comparar($this->autorizado($request, $id)));
+    }
+
+    // POST pagos-transferencia/{id}/comprobante/leer: volver a leer la foto (por ejemplo, tras instalar el lector)
+    public function leerComprobante(Request $request, int $id): JsonResponse
+    {
+        $pago = $this->paraRevisarComprobante($request, $id);
+        abort_if(! $pago->comprobante, 422, 'Este pago no tiene comprobante.');
+        LecturaComprobante::leer($pago);
+
+        return response()->json(LecturaComprobante::comparar($pago));
+    }
+
+    // PUT pagos-transferencia/{id}/comprobante/datos: lo que dice el comprobante, escrito por una persona
+    public function datosComprobante(Request $request, int $id): JsonResponse
+    {
+        $datos = $request->validate([
+            'valor' => 'nullable|numeric|min:1|max:9999999999',
+            'fecha' => 'nullable|date_format:Y-m-d',
+            'hora' => 'nullable|date_format:H:i',
+            'referencia' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9 \-]+$/'],
+            'cuenta_destino' => ['nullable', 'regex:/^\d{3,6}$/'],
+        ], [
+            'referencia.regex' => 'La referencia solo lleva letras y números.',
+            'cuenta_destino.regex' => 'Escribe los últimos 3 a 6 dígitos de la cuenta destino.',
+        ]);
+        abort_if(count(array_filter($datos, fn ($v) => $v !== null && $v !== '')) === 0, 422, 'Escribe al menos un dato del comprobante.');
+
+        $pago = $this->paraRevisarComprobante($request, $id);
+        LecturaComprobante::guardarManual($pago, $datos, $request->user()->id_usuario);
+
+        return response()->json(LecturaComprobante::comparar($pago));
     }
 
     public function validar(Request $request, int $id): JsonResponse
@@ -177,6 +214,17 @@ class PagoTransferenciaController extends Controller
         $esSuyo = (int) $pago->id_usuario_solicita === (int) $usuario->id_usuario;
         $gestiona = $usuario->tienePermiso('pagos.transferencias', 'ver');
         abort_unless($esSuyo || ($gestiona && ! $soloQuienLoRegistro) || $usuario->esAdmin(), 403, 'Este pago lo registró otro usuario.');
+
+        return $pago;
+    }
+
+    // Leer o corregir el comprobante: no en pagos cerrados ni en los que registró uno mismo (salvo admin)
+    private function paraRevisarComprobante(Request $request, int $id): PagoTransferencia
+    {
+        $pago = $this->autorizado($request, $id);
+        abort_if(in_array($pago->estado, ['validado', 'cancelado'], true), 422, "El pago ya está {$pago->estado}.");
+        $usuario = $request->user();
+        abort_if((int) $pago->id_usuario_solicita === (int) $usuario->id_usuario && ! $usuario->esAdmin(), 403, 'Los datos del comprobante los revisa otra persona, no quien registró el pago.');
 
         return $pago;
     }

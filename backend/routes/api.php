@@ -152,6 +152,9 @@ Route::middleware(['auth:api', 'activo', 'almacen'])->group(function () {
         Route::middleware('permiso:ventas|pagos.transferencias,ver')->get('/{id}/comprobante', [PagoTransferenciaController::class, 'verComprobante'])->whereNumber('id');
         Route::middleware('permiso:ventas,crear')->post('/{id}/cancelar', [PagoTransferenciaController::class, 'cancelar'])->whereNumber('id');
         Route::middleware('permiso:pagos.transferencias,aprobar')->get('/{id}/candidatas', [PagoTransferenciaController::class, 'candidatas'])->whereNumber('id');
+        Route::middleware('permiso:pagos.transferencias,aprobar')->get('/{id}/comparacion', [PagoTransferenciaController::class, 'comparacion'])->whereNumber('id');
+        Route::middleware(['permiso:pagos.transferencias,aprobar', 'throttle:20,1'])->post('/{id}/comprobante/leer', [PagoTransferenciaController::class, 'leerComprobante'])->whereNumber('id');
+        Route::middleware('permiso:pagos.transferencias,aprobar')->put('/{id}/comprobante/datos', [PagoTransferenciaController::class, 'datosComprobante'])->whereNumber('id');
         Route::middleware('permiso:pagos.transferencias,aprobar')->post('/{id}/validar', [PagoTransferenciaController::class, 'validar'])->whereNumber('id');
         Route::middleware('permiso:pagos.transferencias,aprobar')->post('/{id}/rechazar', [PagoTransferenciaController::class, 'rechazar'])->whereNumber('id');
     });

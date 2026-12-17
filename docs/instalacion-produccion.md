@@ -231,6 +231,20 @@ Además, mientras una caja espera, la pantalla pide revisar el correo cada pocos
 
 **7. Probar:** `& $php artisan transferencias:revisar` debe decir `Notificaciones nuevas: N` (no un error de conexión). Hacer una venta por transferencia pequeña y verla validarse sola.
 
+### Comprobante frente a la notificación (lector Tesseract)
+Al validar a mano, la pantalla lee la foto del comprobante (Bancolombia, Nequi, Daviplata u otro banco) y la compara con las notificaciones candidatas: valor, fecha y hora, cuenta destino, referencia (si la notificación la trae) y nombre de quien paga. **Solo sugiere y avisa; siempre valida una persona.** La lectura es local (la imagen no sale del servidor). Si la foto no se puede leer o es un PDF, quien valida escribe los datos a mano y se comparan igual.
+
+1. Instalar Tesseract para Windows (consola de administrador): instalador de UB Mannheim (`tesseract-ocr-w64-setup-*.exe`, https://github.com/UB-Mannheim/tesseract/wiki). En *Additional language data* marcar **Spanish**. Ruta por defecto: `C:\Program Files\Tesseract-OCR`.
+2. Comprobar: `& "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs` debe mostrar `spa`.
+3. `backend\.env`:
+   ```
+   TRANSFERENCIAS_TESSERACT="C:/Program Files/Tesseract-OCR/tesseract.exe"
+   ```
+   Luego `& $php artisan config:cache`. Opcionales: `TRANSFERENCIAS_OCR_IDIOMA` (por defecto `spa`) y `TRANSFERENCIAS_OCR_PSM` (por defecto `6`).
+4. La tarea `transferencias:revisar` lee los comprobantes nuevos (3 por minuto); también se leen al abrir *Validar*. Los que fallaron antes de instalar el lector se leen con *Volver a leer*.
+
+Sin Tesseract todo sigue funcionando: la pantalla dice «No se pudo leer la foto» y se escriben los datos a mano.
+
 ## Trabajar sin internet (en la oficina)
 Sin internet el nombre `disarbel.duckdns.org` no se resuelve. En cada **PC fijo** de la oficina (no en portátiles que salen), una vez, como administrador:
 ```powershell

@@ -11,8 +11,9 @@ import PaginationBar from '@/components/ui/PaginationBar.vue'
 import { fechaCorta, hoyISO } from '@/modules/ventas/fechas'
 import SelectorAlmacen from '@/modules/inventario/SelectorAlmacen.vue'
 import { CLASES_TONO } from '@/modules/inventario/inventario'
-import { abrirComprobante, candidatasPago, rechazarPago, revisarTransferencias, validarPago } from './api'
+import { abrirComprobante, compararComprobante, guardarDatosComprobante, leerComprobanteDeNuevo, rechazarPago, revisarTransferencias, validarPago } from './api'
 import { ESTADOS_PAGO } from './pagos'
+import { ESTADOS_CAMPO, ESTADOS_LECTURA, NOMBRES_CAMPO, RESULTADOS, elegirInicial, formularioDesde, prepararDatosManuales } from './comprobante'
 
 // Pagos por transferencia. Los que se validan solos con la notificación del banco no requieren nada;
 // aquí se atienden los dudosos, los pendientes que tardan y los no validados: quien tiene permiso
@@ -61,27 +62,68 @@ async function verComprobante(p) {
 // ── Validar / rechazar ──
 const resolviendo = ref(null) // { pago, accion }
 const nota = ref('')
-const candidatas = ref([])
+const comparacion = ref(null) // { lectura, candidatas: [{ id, firma_valida, notificacion, comparacion }], sugerida, avisos }
+const candidatas = computed(() => comparacion.value?.candidatas ?? [])
+const lectura = computed(() => comparacion.value?.lectura ?? null)
 const elegida = ref('')
 const errorModal = ref('')
 const enviando = ref(false)
+const cargandoComparacion = ref(false)
+
+// Datos del comprobante escritos a mano (si la foto no se pudo leer o se leyó mal)
+const manual = ref(null) // formulario abierto o null
+const errorManual = ref('')
 
 async function abrir(pago, accion) {
   resolviendo.value = { pago, accion }
   nota.value = ''
   elegida.value = ''
-  candidatas.value = []
+  comparacion.value = null
+  manual.value = null
   errorModal.value = ''
   if (accion === 'validar') {
-    try {
-      candidatas.value = await candidatasPago(pago.id_pago)
-      const exacta = candidatas.value.filter((n) => Number(n.valor) === Number(pago.valor) && n.firma_valida)
-      if (exacta.length === 1) elegida.value = exacta[0].id_notificacion
-    } catch (e) {
-      errorModal.value = mensajeError(e)
-    }
+    await cargarComparacion(() => compararComprobante(pago.id_pago))
   }
 }
+
+// El comprobante solo sugiere: la persona revisa, elige y escribe su nota
+async function cargarComparacion(pedir) {
+  cargandoComparacion.value = true
+  try {
+    comparacion.value = await pedir()
+    elegida.value = elegirInicial(comparacion.value, resolviendo.value.pago.valor)
+    return true
+  } catch (e) {
+    errorModal.value = mensajeError(e)
+    return false
+  } finally {
+    cargandoComparacion.value = false
+  }
+}
+
+const volverALeer = () => cargarComparacion(() => leerComprobanteDeNuevo(resolviendo.value.pago.id_pago))
+
+function abrirManual() {
+  errorManual.value = ''
+  manual.value = formularioDesde(lectura.value?.datos)
+}
+
+async function guardarManual() {
+  const { datos, error } = prepararDatosManuales(manual.value)
+  errorManual.value = error
+  if (!datos) return
+  errorModal.value = ''
+  if (await cargarComparacion(() => guardarDatosComprobante(resolviendo.value.pago.id_pago, datos))) manual.value = null
+}
+
+// Enter en un campo compara (y no envía la validación); en los botones hace lo suyo
+function enterEnManual(e) {
+  if (e.target.tagName !== 'INPUT') return
+  e.preventDefault()
+  guardarManual()
+}
+
+const campoFecha = (d) => [d?.fecha ? fechaCorta(d.fecha) : '', d?.hora ?? ''].filter(Boolean).join(' ')
 
 async function confirmar() {
   const { pago, accion } = resolviendo.value
@@ -191,7 +233,7 @@ async function confirmar() {
       <PaginationBar :pagina="pagina" :ultima="ultimaPagina" :total="total" nombre="pagos" @cambiar="listado.irA" />
     </div>
 
-    <ModalDialog :abierto="!!resolviendo" :titulo="resolviendo?.accion === 'validar' ? 'Validar pago' : 'Rechazar pago'" ancho="max-w-lg" @cerrar="!enviando && (resolviendo = null)">
+    <ModalDialog :abierto="!!resolviendo" :titulo="resolviendo?.accion === 'validar' ? 'Validar pago' : 'Rechazar pago'" :ancho="resolviendo?.accion === 'validar' ? 'max-w-2xl' : 'max-w-lg'" @cerrar="!enviando && (resolviendo = null)">
       <form v-if="resolviendo" id="form-resolver-pago" class="space-y-4" @submit.prevent="confirmar">
         <p class="text-sm">
           Transferencia por <span class="font-bold">{{ formatoMoneda(resolviendo.pago.valor) }}</span>
@@ -201,17 +243,74 @@ async function confirmar() {
           <p class="rounded-lg bg-honey-100 px-3 py-2 text-sm text-honey-700">
             Verifica en la app o la sucursal virtual de Bancolombia que el dinero entró a la cuenta antes de validar. Al validar, la venta se cierra y descuenta el inventario.
           </p>
+          <p v-if="cargandoComparacion" role="status" class="text-sm text-mist-600">Leyendo el comprobante…</p>
+
+          <!-- Lo que dice el comprobante (solo ayuda a decidir) -->
+          <section v-else-if="comparacion" class="rounded-lg border border-mist-200 px-3 py-3 text-sm" aria-labelledby="titulo-comprobante">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 id="titulo-comprobante" class="font-semibold">Comprobante</h3>
+              <div class="flex flex-wrap gap-2">
+                <button v-if="resolviendo.pago.tiene_comprobante" type="button" class="btn-secundario px-2.5 py-1 text-xs" @click="verComprobante(resolviendo.pago)">Ver foto</button>
+                <button v-if="resolviendo.pago.tiene_comprobante" type="button" class="btn-secundario px-2.5 py-1 text-xs" @click="volverALeer">Volver a leer</button>
+                <button v-if="!manual" type="button" class="btn-secundario px-2.5 py-1 text-xs" @click="abrirManual">
+                  {{ lectura?.datos ? 'Corregir datos' : 'Escribir datos a mano' }}
+                </button>
+              </div>
+            </div>
+
+            <p v-if="!lectura?.estado" class="mt-1 text-mist-600">
+              {{ resolviendo.pago.tiene_comprobante ? 'El comprobante aún no se ha leído.' : 'El cajero no subió comprobante. Puedes escribir los datos que mandó el cliente.' }}
+            </p>
+            <template v-else>
+              <p class="mt-1 text-mist-600">{{ ESTADOS_LECTURA[lectura.estado] }}<template v-if="lectura.detalle">: {{ lectura.detalle }}</template></p>
+              <dl v-if="lectura.datos" class="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
+                <template v-if="lectura.datos.valor"><dt class="text-mist-600">Valor</dt><dd class="font-semibold">{{ formatoMoneda(lectura.datos.valor) }}</dd></template>
+                <template v-if="campoFecha(lectura.datos)"><dt class="text-mist-600">Fecha y hora</dt><dd>{{ campoFecha(lectura.datos) }}</dd></template>
+                <template v-if="lectura.datos.referencia"><dt class="text-mist-600">Referencia</dt><dd class="font-mono">{{ lectura.datos.referencia }}</dd></template>
+                <template v-if="lectura.datos.cuenta_destino"><dt class="text-mist-600">Cuenta destino</dt><dd>terminada en {{ lectura.datos.cuenta_destino }}</dd></template>
+                <template v-if="lectura.datos.app"><dt class="text-mist-600">App</dt><dd>{{ lectura.datos.app }}</dd></template>
+              </dl>
+            </template>
+
+            <div v-if="manual" role="group" class="mt-3 grid gap-2 sm:grid-cols-2" aria-label="Datos del comprobante" @keydown.enter="enterEnManual">
+              <FormField id="cm-valor" etiqueta="Valor"><input id="cm-valor" v-model="manual.valor" inputmode="decimal" class="campo" placeholder="299.000" /></FormField>
+              <FormField id="cm-referencia" etiqueta="Referencia o comprobante"><input id="cm-referencia" v-model="manual.referencia" maxlength="40" class="campo" /></FormField>
+              <FormField id="cm-fecha" etiqueta="Fecha"><input id="cm-fecha" v-model="manual.fecha" type="date" class="campo" /></FormField>
+              <FormField id="cm-hora" etiqueta="Hora"><input id="cm-hora" v-model="manual.hora" type="time" class="campo" /></FormField>
+              <FormField id="cm-cuenta" etiqueta="Cuenta destino (últimos dígitos)"><input id="cm-cuenta" v-model="manual.cuenta" inputmode="numeric" maxlength="8" class="campo" placeholder="0331" /></FormField>
+              <p v-if="errorManual" role="alert" class="text-sm text-crimson-700 sm:col-span-2">{{ errorManual }}</p>
+              <div class="flex justify-end gap-2 sm:col-span-2">
+                <button type="button" class="btn-secundario" @click="manual = null">Cancelar</button>
+                <button type="button" class="btn-primario" :disabled="cargandoComparacion" @click="guardarManual">Comparar</button>
+              </div>
+            </div>
+
+            <ul v-if="comparacion.avisos.length" class="mt-2 space-y-1">
+              <li v-for="a in comparacion.avisos" :key="a" role="alert" class="rounded bg-crimson-100 px-2 py-1 text-crimson-700">{{ a }}</li>
+            </ul>
+          </section>
+
           <fieldset v-if="candidatas.length">
             <legend class="mb-1.5 text-sm font-semibold">Notificación que lo respalda (opcional)</legend>
-            <label v-for="n in candidatas" :key="n.id_notificacion" class="mb-1.5 flex items-start gap-2 rounded-lg border border-mist-200 px-3 py-2 text-sm">
-              <input v-model="elegida" type="radio" name="notificacion" :value="n.id_notificacion" class="mt-0.5 size-4 accent-plum-600" />
-              <span>
-                <span class="font-semibold">{{ formatoMoneda(n.valor) }}</span> de {{ n.pagador }} · {{ fechaHora(n.transferencia_at) }}
-                <span v-if="!n.firma_valida" class="block text-xs font-semibold text-crimson-700">Sin firma válida del banco: verifica en la cuenta.</span>
+            <label v-for="c in candidatas" :key="c.id" class="mb-1.5 flex items-start gap-2 rounded-lg border px-3 py-2 text-sm" :class="c.id === comparacion?.sugerida ? 'border-jade-500' : 'border-mist-200'">
+              <input v-model="elegida" type="radio" name="notificacion" :value="c.id" class="mt-0.5 size-4 accent-plum-600" />
+              <span class="min-w-0 flex-1">
+                <span class="font-semibold">{{ formatoMoneda(c.notificacion.valor) }}</span> de {{ c.notificacion.pagador }} · {{ fechaHora(c.notificacion.transferencia_at) }}
+                <span v-if="c.id === comparacion?.sugerida" class="ml-1 rounded-full bg-jade-100 px-2 py-0.5 text-xs font-semibold text-jade-700">Sugerida por el comprobante</span>
+                <span v-if="!c.firma_valida" class="block text-xs font-semibold text-crimson-700">Sin firma válida del banco: verifica en la cuenta.</span>
+                <span v-if="lectura?.datos" class="mt-1 block text-xs">
+                  <span class="rounded-full px-2 py-0.5 font-semibold" :class="CLASES_TONO[RESULTADOS[c.comparacion.resultado].tono]">{{ RESULTADOS[c.comparacion.resultado].texto }}</span>
+                </span>
+                <span v-if="lectura?.datos" class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
+                  <span v-for="(campo, clave) in c.comparacion.campos" :key="clave" :title="campo.detalle" :class="campo.estado === 'no_coincide' ? 'text-crimson-700' : campo.estado === 'coincide' ? 'text-jade-700' : 'text-mist-600'">
+                    <span aria-hidden="true">{{ ESTADOS_CAMPO[campo.estado].simbolo }}</span> {{ NOMBRES_CAMPO[clave] }}<span class="sr-only">: {{ campo.detalle }}</span>
+                  </span>
+                </span>
               </span>
             </label>
             <label class="flex items-center gap-2 text-sm"><input v-model="elegida" type="radio" name="notificacion" value="" class="size-4 accent-plum-600" /> Ninguna (lo verifiqué directamente en la cuenta)</label>
           </fieldset>
+          <p v-else-if="comparacion" class="text-sm text-mist-600">No hay notificaciones del banco de un valor parecido. Verifica en la cuenta.</p>
         </template>
         <p v-else class="text-sm">El pago queda como no validado. El cajero podrá cobrar de otra forma o cancelar la venta.</p>
         <p v-if="errorModal" role="alert" class="rounded-lg bg-crimson-100 px-4 py-3 text-sm text-crimson-700">{{ errorModal }}</p>

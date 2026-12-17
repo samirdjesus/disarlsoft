@@ -14,10 +14,12 @@ class PagoTransferencia extends Model
     protected $fillable = [
         'id_venta', 'id_almacen', 'valor', 'banco', 'comprobante', 'estado', 'motivo', 'forma_validacion',
         'id_notificacion', 'id_usuario_solicita', 'id_usuario_valida', 'nota_validacion', 'fecha_validacion', 'vence_at',
+        'comprobante_lectura', 'comprobante_datos', 'comprobante_texto', 'comprobante_detalle', 'comprobante_leido_at', 'id_usuario_comprobante',
     ];
 
     // La ruta interna del comprobante no se envía; hay un endpoint que lo entrega a quien puede verlo
-    protected $hidden = ['comprobante'];
+    // El texto leído del comprobante solo se entrega en la comparación (a quien valida)
+    protected $hidden = ['comprobante', 'comprobante_texto'];
 
     protected $appends = ['tiene_comprobante'];
 
@@ -25,6 +27,8 @@ class PagoTransferencia extends Model
         'valor' => 'decimal:2',
         'fecha_validacion' => 'datetime',
         'vence_at' => 'datetime',
+        'comprobante_datos' => 'array',
+        'comprobante_leido_at' => 'datetime',
     ];
 
     public function getTieneComprobanteAttribute(): bool

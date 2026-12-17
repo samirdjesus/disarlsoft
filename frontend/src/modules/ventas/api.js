@@ -39,6 +39,10 @@ export async function abrirComprobante(id) {
   }
 }
 export const candidatasPago = (id) => http.get(`pagos-transferencia/${id}/candidatas`).then((r) => r.data)
+// Comprobante frente a las notificaciones candidatas (si no se ha leído, el servidor lo lee primero)
+export const compararComprobante = (id) => http.get(`pagos-transferencia/${id}/comparacion`).then((r) => r.data)
+export const leerComprobanteDeNuevo = (id) => http.post(`pagos-transferencia/${id}/comprobante/leer`).then((r) => r.data)
+export const guardarDatosComprobante = (id, datos) => http.put(`pagos-transferencia/${id}/comprobante/datos`, datos).then((r) => r.data)
 export const validarPago = (id, nota, idNotificacion) =>
   http.post(`pagos-transferencia/${id}/validar`, { nota, id_notificacion: idNotificacion || null }).then((r) => r.data)
 export const rechazarPago = (id, nota) => http.post(`pagos-transferencia/${id}/rechazar`, { nota }).then((r) => r.data)
