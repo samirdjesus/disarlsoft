@@ -13,7 +13,7 @@ Se exige rigor en seguridad, escalabilidad y modularidad; al terminar cada módu
 - Frontend: `cd frontend; npm.cmd run dev`
 - Build: `npm.cmd run build`
 - Pruebas frontend (listar los archivos; pasar la carpeta `tests/` sola falla):
-  `node --test tests/precios.test.js tests/entrada.test.js tests/carrito.test.js tests/autoguardado.test.js tests/ventasAbiertas.test.js tests/fechas.test.js tests/inventario.test.js tests/compras.test.js tests/traslados.test.js tests/embalajes.test.js tests/devoluciones.test.js tests/informes.test.js tests/usuarios.test.js tests/pagos.test.js tests/comprobante.test.js`
+  `node --test tests/precios.test.js tests/entrada.test.js tests/carrito.test.js tests/autoguardado.test.js tests/ventasAbiertas.test.js tests/fechas.test.js tests/inventario.test.js tests/compras.test.js tests/traslados.test.js tests/embalajes.test.js tests/devoluciones.test.js tests/informes.test.js tests/usuarios.test.js tests/pagos.test.js tests/comprobante.test.js tests/menu.test.js`
 - Pruebas backend: `php artisan test`
 - Instalación nueva (base vacía): `php artisan migrate --seed --force` (tablas, roles, permisos, motivos de devolución) y luego `php artisan instalar:admin` (primer administrador y primer almacén; pide la contraseña). Nunca se modifica una migración ya aplicada en producción: los cambios van en migraciones nuevas.
 - Copia de seguridad: `php artisan respaldo:crear` (pg_dump a `storage/app/respaldos`, retención `RESPALDO_DIAS`; programada a diario a `RESPALDO_HORA`; en Windows hay que programar `php artisan schedule:run` cada minuto o el comando directamente). Ruta de pg_dump en `PG_DUMP_PATH`; todo se lee de `config/respaldo.php`. Con `config:cache`, `env()` solo funciona dentro de `config/` (lo vigila `tests/Unit/SinEnvFueraDeConfigTest.php`).
@@ -56,7 +56,8 @@ Se exige rigor en seguridad, escalabilidad y modularidad; al terminar cada módu
 
 ## Convenciones del frontend
 - Módulos en `src/modules/<modulo>/` con su `api.js`. Pantallas nuevas se registran en `IMPLEMENTADAS` de `src/router/index.js`; las rutas del menú sin pantalla muestran "en construcción".
-- Componentes reutilizables: `useListado`, `useAvisos`, `ModalDialog`, `FormField`, `PaginationBar`, `mensajeError`, `formatoMoneda`.
+- Componentes reutilizables: `useListado`, `useAvisos`, `ModalDialog`, `FormField`, `PaginationBar`, `Icono`, `mensajeError`, `formatoMoneda`.
+- Menú (`src/config/menu.js`): cada grupo y entrada lleva `icono` (de `components/ui/iconos.js`, trazos SVG propios, sin librerías); `rapido: true` la pone en los accesos rápidos de Inicio. Grupos plegables (se abre el de la pantalla actual) y modo «solo íconos» en pantallas grandes, recordados por usuario en el navegador. Una entrada nueva necesita un ícono existente (lo vigila `tests/menu.test.js`).
 - Estilos: tokens ink/plum/mist/jade/honey/crimson y clases `.campo`, `.btn-primario`, `.btn-secundario`. Accesibilidad: etiquetas, `role`, foco, teclado.
 - Imports con alias `@/` (no rutas relativas largas). Lógica pura en archivos `.js` con pruebas `node:test`.
 

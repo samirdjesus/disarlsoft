@@ -1,13 +1,19 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import http, { mensajeError } from '@/api/http'
+import { RouterLink } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { MENU, accesosRapidos } from '@/config/menu'
+import Icono from '@/components/ui/Icono.vue'
 
 const auth = useAuthStore()
 
 const alertas = ref([])
 const cargando = ref(false)
 const error = ref('')
+
+// Lo más usado, según lo que puede abrir cada persona
+const accesos = computed(() => accesosRapidos(MENU, auth.can))
 
 const puedeVerInventario = computed(() => auth.can('inventario.consulta', 'ver'))
 const primerNombre = computed(() => auth.usuario?.nombre?.split(' ')[0] ?? '')
@@ -46,6 +52,28 @@ watch(() => auth.almacenActivo?.id_almacen, cargarAlertas, { immediate: true })
     <p v-if="auth.almacenActivo" class="mt-1.5 text-mist-600">
       Estás trabajando en {{ auth.almacenActivo.nombre }}.
     </p>
+
+    <!-- Accesos rápidos: botones grandes, cómodos también en pantallas táctiles -->
+    <nav v-if="accesos.length" class="mt-6" aria-labelledby="titulo-accesos">
+      <h2 id="titulo-accesos" class="sr-only">Accesos rápidos</h2>
+      <ul class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <li v-for="a in accesos" :key="a.ruta">
+          <RouterLink
+            :to="a.ruta"
+            class="flex h-full items-center gap-3 rounded-xl border p-4 transition-colors"
+            :class="a.ruta === '/ventas/vender' ? 'border-plum-600 bg-plum-600 text-white hover:bg-plum-700' : 'border-mist-200 bg-white hover:border-plum-600 hover:bg-plum-100'"
+          >
+            <span class="grid size-11 shrink-0 place-items-center rounded-lg" :class="a.ruta === '/ventas/vender' ? 'bg-white/15' : 'bg-plum-100 text-plum-700'">
+              <Icono :nombre="a.icono" class="size-6" />
+            </span>
+            <span class="min-w-0">
+              <span class="block text-xs opacity-75">{{ a.grupo }}</span>
+              <span class="block font-semibold leading-tight">{{ a.nombre }}</span>
+            </span>
+          </RouterLink>
+        </li>
+      </ul>
+    </nav>
 
     <section v-if="puedeVerInventario" class="mt-8" aria-labelledby="titulo-alertas">
       <h2 id="titulo-alertas" class="text-lg font-semibold">Productos por reponer</h2>
@@ -100,6 +128,6 @@ watch(() => auth.almacenActivo?.id_almacen, cargarAlertas, { immediate: true })
       </div>
     </section>
 
-    <p v-else class="mt-8 text-mist-600">Usa el menú de la izquierda para entrar a tus módulos.</p>
+    <p v-else-if="!accesos.length" class="mt-8 text-mist-600">Usa el menú de la izquierda para entrar a tus módulos.</p>
   </div>
 </template>
