@@ -68,8 +68,12 @@ async function buscar() {
 
 async function alEnter() {
   clearTimeout(temporizador)
-  const { cantidad, termino, esCodigo } = analisis.value
+  const { cantidad, termino, esCodigo, error } = analisis.value
   if (!termino || props.deshabilitado) return
+  if (error) {
+    mensaje.value = error // "2,5*código": no se agrega nada (las cantidades son enteras)
+    return
+  }
 
   // Tarjeta de descuento (DTOL10, DTOC05…): la aplica la pantalla de venta
   const descuento = analizarCodigoDescuento(texto.value)
@@ -114,6 +118,10 @@ function mover(paso) {
 }
 
 function elegir(producto, cantidad) {
+  if (analisis.value.error) {
+    mensaje.value = analisis.value.error
+    return
+  }
   emit('elegir', { producto, cantidad: cantidad ?? 1 })
   texto.value = ''
   mensaje.value = ''
@@ -155,8 +163,9 @@ defineExpose({ enfocar })
       @blur="cerrar"
     />
 
-    <p id="ayuda-buscador" class="mt-1 min-h-5 text-sm" :class="mensaje ? 'text-crimson-700' : 'text-mist-600'">
+    <p id="ayuda-buscador" class="mt-1 min-h-5 text-sm" :class="mensaje || analisis.error ? 'text-crimson-700' : 'text-mist-600'">
       <template v-if="mensaje">{{ mensaje }}</template>
+      <template v-else-if="analisis.error">{{ analisis.error }}</template>
       <template v-else-if="cargando">Buscando…</template>
       <template v-else-if="analisis.cantidad">Se agregarán {{ formatoNumero(analisis.cantidad) }} unidades.</template>
       <template v-else>Enter agrega el producto. Flechas para recorrer la lista.</template>

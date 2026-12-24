@@ -31,6 +31,15 @@ test('cantidades inválidas se ignoran', () => {
   assert.equal(agregarProducto(v, shampoo, -2), v)
   assert.equal(agregarProducto(v, shampoo, 'abc'), v)
   assert.equal(agregarProducto(v, null, 1), v)
+  assert.equal(agregarProducto(v, shampoo, 1.5), v, 'las cantidades son enteras')
+  assert.equal(agregarProducto(v, shampoo, '2').items[0].cantidad, 2)
+})
+
+test('cambiar a una cantidad con decimales no cambia nada', () => {
+  const v = agregarProducto(base(), shampoo, 2)
+  assert.equal(cambiarCantidad(v, 1, '1.5'), v)
+  assert.equal(cambiarCantidad(v, 1, 0.25), v)
+  assert.equal(cambiarCantidad(v, 1, '4').items[0].cantidad, 4)
 })
 
 test('cantidad 0 quita la línea; cantidad no numérica no cambia nada', () => {

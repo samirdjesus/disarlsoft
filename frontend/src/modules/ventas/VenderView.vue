@@ -160,6 +160,11 @@ function alCambiarCantidad(item, evento) {
     evento.target.value = item.cantidad // un campo vacío no debe borrar la línea
     return
   }
+  if (!Number.isInteger(Number(texto))) {
+    evento.target.value = item.cantidad
+    avisarDescuento('Las cantidades van sin decimales.', true)
+    return
+  }
   ventas.cambiar(activa.value, (v) => cambiarCantidad(v, item.producto.id_producto, texto), { inmediato: true })
 }
 
@@ -479,9 +484,9 @@ function atajos(evento) {
                     <td class="px-1.5 py-2">
                       <input
                         type="number"
-                        min="0.01"
-                        step="any"
-                        inputmode="decimal"
+                        min="1"
+                        step="1"
+                        inputmode="numeric"
                         class="campo w-[4.5rem] px-2 py-1.5"
                         :aria-label="`Cantidad de ${item.producto.nombre_producto}`"
                         :value="item.cantidad"

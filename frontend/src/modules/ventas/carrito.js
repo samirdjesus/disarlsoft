@@ -36,10 +36,11 @@ export const estaVacia = (v) => v.items.length === 0
 
 // ─── Cambios ─────────────────────────────────────────────────────
 
+// En ventas las cantidades son enteras: con decimales no se agrega ni se cambia nada.
 // Si el producto ya está en la venta se suma la cantidad (no se duplica la línea)
 export function agregarProducto(v, producto, cantidad = 1) {
   const c = numero(cantidad)
-  if (!producto || c <= 0) return v
+  if (!producto || c <= 0 || !Number.isInteger(c)) return v
 
   const existe = v.items.some((i) => i.producto.id_producto === producto.id_producto)
   const items = existe
@@ -52,7 +53,7 @@ export function agregarProducto(v, producto, cantidad = 1) {
 // Cantidad 0 (o menos) quita la línea
 export function cambiarCantidad(v, idProducto, cantidad) {
   const c = numero(cantidad, NaN)
-  if (Number.isNaN(c)) return v
+  if (Number.isNaN(c) || !Number.isInteger(c)) return v
   if (c <= 0) return quitarProducto(v, idProducto)
 
   return { ...v, items: v.items.map((i) => (i.producto.id_producto === idProducto ? { ...i, cantidad: c } : i)) }

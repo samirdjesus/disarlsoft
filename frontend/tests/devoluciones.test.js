@@ -17,6 +17,9 @@ test('payloadDevolucionCliente envía solo cantidades, nunca valores', () => {
 
 test('payloadDevolucionCliente valida lo que queda por devolver y las cantidades', () => {
   assert.match(payloadDevolucionCliente(6, [linea(20, 2, 3)], []).error, /solo se pueden devolver 2/)
+  assert.match(payloadDevolucionCliente(6, [linea(20, 2, '0.5')], []).error, /sin decimales/)
+  assert.match(payloadDevolucionCliente(6, [linea(20, 2, 1)], [{ id_producto: 1, nombre_producto: 'P1', cantidad: '1,5' }]).error, /cantidad de «P1»/)
+  assert.match(payloadDevolucionCliente(6, [linea(20, 2, 1)], [{ id_producto: 1, nombre_producto: 'P1', cantidad: 1.5 }]).error, /sin decimales/)
   assert.match(payloadDevolucionCliente(6, [linea(20, 2, '')], []).error, /al menos un producto/)
   assert.match(payloadDevolucionCliente(6, [linea(20, 2, -1)], []).error, /no es válida/)
   assert.match(payloadDevolucionCliente(6, [linea(20, 2, 1)], [{ id_producto: 1, nombre_producto: 'P1', cantidad: '' }]).error, /cantidad de «P1»/)

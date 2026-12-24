@@ -11,6 +11,7 @@ const redondear = (n) => Math.round((Number(n) || 0) * 100) / 100
 const vacio = (v) => v === '' || v === null || v === undefined
 
 // Devolución de cliente: lo que se envía (sin precios ni valores). Devuelve { datos } o { error }.
+// Como en ventas, las cantidades son enteras (lo devuelto y lo que se entrega a cambio).
 // lineas: [{ id_venta_detalle, nombre_producto, disponible, devolver, reingresa }]
 // cambios: [{ id_producto, nombre_producto, cantidad }]
 export function payloadDevolucionCliente(idVenta, lineas, cambios, observaciones = '') {
@@ -19,6 +20,7 @@ export function payloadDevolucionCliente(idVenta, lineas, cambios, observaciones
     if (vacio(l.devolver) || Number(l.devolver) === 0) continue
     const cantidad = Number(l.devolver)
     if (!Number.isFinite(cantidad) || cantidad < 0) return { error: `La cantidad de «${l.nombre_producto}» no es válida.` }
+    if (!Number.isInteger(cantidad)) return { error: `La cantidad de «${l.nombre_producto}» va sin decimales.` }
     if (cantidad > Number(l.disponible)) return { error: `De «${l.nombre_producto}» solo se pueden devolver ${Number(l.disponible)}.` }
     devueltos.push({ id_venta_detalle: l.id_venta_detalle, cantidad: redondear(cantidad), reingresa: l.reingresa !== false })
   }
@@ -28,6 +30,7 @@ export function payloadDevolucionCliente(idVenta, lineas, cambios, observaciones
   for (const c of cambios ?? []) {
     const cantidad = Number(c.cantidad)
     if (vacio(c.cantidad) || !Number.isFinite(cantidad) || cantidad <= 0) return { error: `Escribe la cantidad de «${c.nombre_producto}» que se entrega.` }
+    if (!Number.isInteger(cantidad)) return { error: `La cantidad de «${c.nombre_producto}» va sin decimales.` }
     enviados.push({ id_producto: c.id_producto, cantidad: redondear(cantidad) })
   }
 

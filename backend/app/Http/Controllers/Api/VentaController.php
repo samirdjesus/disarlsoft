@@ -98,7 +98,7 @@ class VentaController extends Controller
 
     public function guardarBorrador(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), $this->reglas(false));
+        $validator = Validator::make($request->all(), $this->reglas(false), self::MENSAJES);
         if ($validator->fails()) {
             return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
         }
@@ -185,7 +185,7 @@ class VentaController extends Controller
 
     public function cobrar(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), $this->reglas(true));
+        $validator = Validator::make($request->all(), $this->reglas(true), self::MENSAJES);
         if ($validator->fails()) {
             return response()->json(['message' => 'Datos inválidos', 'errors' => $validator->errors()], 422);
         }
@@ -397,6 +397,11 @@ class VentaController extends Controller
 
     // ─── Apoyo ──────────────────────────────────────────────────
 
+    private const MENSAJES = [
+        'detalles.*.cantidad.integer' => 'Las cantidades van sin decimales.',
+        'detalles.*.cantidad.min' => 'Cada producto debe tener al menos 1 unidad.',
+    ];
+
     private function reglas(bool $cobrando): array
     {
         $reglas = [
@@ -409,7 +414,8 @@ class VentaController extends Controller
 
             'detalles' => 'required|array|min:1',
             'detalles.*.id_producto' => 'required|integer|exists:productos,id_producto',
-            'detalles.*.cantidad' => 'required|numeric|min:0.01',
+            // En ventas las cantidades son enteras (unidades)
+            'detalles.*.cantidad' => 'required|integer|min:1|max:9999999',
             'detalles.*.descuento_porcentaje' => ['nullable', 'numeric', Rule::in([0, ...CalculadoraPrecio::DESCUENTOS_LINEA])],
             'detalles.*.descuento_valor' => 'nullable|numeric|min:0',
         ];
