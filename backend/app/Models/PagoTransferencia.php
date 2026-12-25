@@ -22,7 +22,8 @@ class PagoTransferencia extends Model
         'davivienda' => 'Davivienda',
     ];
 
-    public const CANALES_AUTOMATICOS = ['bancolombia'];
+    // Todos los canales pagan a la llave de la cuenta Bancolombia: llega su notificación.
+    public const CANALES_AUTOMATICOS = ['addi', 'bold', 'bancolombia', 'nequi', 'davivienda'];
 
     public static function validaSolo(string $canal): bool
     {

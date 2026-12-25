@@ -35,11 +35,10 @@ test('canal y comprobante obligatorios con transferencia o mixto', async () => {
   assert.equal(faltaParaTransferencia({ medio: 'mixto', canal: 'addi', comprobante: foto }), '')
 })
 
-test('solo Bancolombia se valida solo; la lista de canales es la acordada', async () => {
+test('todos los canales se validan con la notificación de Bancolombia', async () => {
   const { CANALES_TRANSFERENCIA, validaSolo } = await import('../src/modules/ventas/pagos.js')
   assert.deepEqual(Object.values(CANALES_TRANSFERENCIA), ['Addi', 'BOLD', 'Bancolombia', 'Nequi', 'Davivienda'])
-  assert.equal(validaSolo('bancolombia'), true)
-  for (const c of ['addi', 'bold', 'nequi', 'davivienda']) assert.equal(validaSolo(c), false, c)
+  for (const c of Object.keys(CANALES_TRANSFERENCIA)) assert.equal(validaSolo(c), true, c)
 })
 
 test('el sonido suena una sola vez, cuando el pago pasa a validado', async () => {
