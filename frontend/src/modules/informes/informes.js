@@ -136,7 +136,7 @@ export const INFORMES = {
   },
   transferencias: {
     titulo: 'Pagos por transferencia',
-    descripcion: 'Pagos por transferencia por fecha en que se registraron (sin los cancelados). Validado: confirmado con la notificación del banco o por una persona; dudoso: requiere revisión; no validado: vencido o rechazado. Solo los de Bancolombia se validan solos; Addi, BOLD, Nequi y Davivienda los valida una persona.',
+    descripcion: 'Pagos por transferencia por fecha en que se registraron (sin los cancelados). Validado: confirmado con la notificación del banco o por una persona; dudoso: requiere revisión; no validado: vencido o rechazado. Todos los canales (Addi, BOLD, Bancolombia, Nequi, Davivienda, Daviplata) pagan a la llave de Bancolombia y se validan con su notificación; si no llega, los valida una persona.',
     modulo: 'pagos.transferencias',
     resumen: {
       ruta: 'reportes/transferencias/resumen',

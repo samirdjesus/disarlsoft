@@ -405,7 +405,7 @@ class VentaController extends Controller
     private const MENSAJES = [
         'detalles.*.cantidad.integer' => 'Las cantidades van sin decimales.',
         'detalles.*.cantidad.min' => 'Cada producto debe tener al menos 1 unidad.',
-        'canal_transferencia.required' => 'Elige por dónde pagó el cliente: Addi, BOLD, Bancolombia, Nequi o Davivienda.',
+        'canal_transferencia.required' => 'Elige por dónde pagó el cliente: Addi, BOLD, Bancolombia, Nequi, Davivienda o Daviplata.',
         'canal_transferencia.in' => 'Ese medio de transferencia no está en la lista.',
     ];
 
@@ -430,7 +430,7 @@ class VentaController extends Controller
         if ($cobrando) {
             $reglas['pago'] = 'nullable|numeric|min:0';
             $reglas['medio_pago'] = 'nullable|in:efectivo,transferencia,mixto';
-            // Por dónde pagó: Addi, BOLD, Bancolombia, Nequi o Davivienda (obligatorio con transferencia o mixto)
+            // Por dónde pagó: Addi, BOLD, Bancolombia, Nequi, Davivienda o Daviplata (obligatorio con transferencia o mixto)
             $reglas['canal_transferencia'] = ['nullable', Rule::requiredIf(fn () => in_array(request('medio_pago'), ['transferencia', 'mixto'], true)),
                 Rule::in(array_keys(PagoTransferencia::CANALES))];
             $reglas['valor_transferencia'] = 'required_if:medio_pago,mixto|nullable|numeric|min:0.01|max:999999999';

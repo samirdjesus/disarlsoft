@@ -8,8 +8,8 @@ import { prepararSonido } from '@/utils/sonido'
 // Cobro de la venta: medio de pago (efectivo, transferencia o mixto), lo que paga el cliente y el
 // cambio; si algún producto va por debajo del valor mínimo, pide el usuario y la contraseña de un
 // administrador. Con transferencia (o mixto) se elige por dónde pagó (Addi, BOLD, Bancolombia, Nequi,
-// Davivienda) y la foto del comprobante es obligatoria. Bancolombia se valida sola con la notificación;
-// los demás, a mano. La mercancía se entrega solo cuando el pago se valida.
+// Davivienda, Daviplata) y la foto del comprobante es obligatoria. Todos pagan a la llave de la cuenta
+// Bancolombia y se validan solos con su notificación (o a mano si no llega). La mercancía se entrega solo cuando el pago se valida.
 // No habla con el servidor: avisa con "confirmar" y la pantalla hace el cobro.
 
 const props = defineProps({
@@ -130,7 +130,7 @@ const validadaAlCobrar = computed(() => props.resultado && props.resultado.medio
 
       <fieldset v-if="conTransferencia">
         <legend class="mb-1.5 text-sm font-semibold">¿Por dónde pagó?</legend>
-        <div class="grid grid-cols-3 gap-2 sm:grid-cols-5">
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
           <label
             v-for="(texto, clave) in CANALES_TRANSFERENCIA"
             :key="clave"

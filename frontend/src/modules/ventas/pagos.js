@@ -57,9 +57,10 @@ export const CANALES_TRANSFERENCIA = {
   bancolombia: 'Bancolombia',
   nequi: 'Nequi',
   davivienda: 'Davivienda',
+  daviplata: 'Daviplata',
 }
 // Todos los canales pagan a la llave de la cuenta Bancolombia: llega su notificación.
-export const CANALES_AUTOMATICOS = ['addi', 'bold', 'bancolombia', 'nequi', 'davivienda']
+export const CANALES_AUTOMATICOS = ['addi', 'bold', 'bancolombia', 'nequi', 'davivienda', 'daviplata']
 export const validaSolo = (canal) => CANALES_AUTOMATICOS.includes(canal)
 
 // Con transferencia o mixto hay que elegir el canal y adjuntar la foto del comprobante (obligatoria:
