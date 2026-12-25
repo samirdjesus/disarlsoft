@@ -12,7 +12,7 @@ import { fechaCorta, hoyISO } from '@/modules/ventas/fechas'
 import SelectorAlmacen from '@/modules/inventario/SelectorAlmacen.vue'
 import { CLASES_TONO } from '@/modules/inventario/inventario'
 import { abrirComprobante, compararComprobante, guardarDatosComprobante, leerComprobanteDeNuevo, rechazarPago, revisarTransferencias, validarPago } from './api'
-import { ESTADOS_PAGO } from './pagos'
+import { CANALES_TRANSFERENCIA, ESTADOS_PAGO, validaSolo } from './pagos'
 import { ESTADOS_CAMPO, ESTADOS_LECTURA, NOMBRES_CAMPO, RESULTADOS, elegirInicial, formularioDesde, prepararDatosManuales } from './comprobante'
 
 // Pagos por transferencia. Los que se validan solos con la notificación del banco no requieren nada;
@@ -24,9 +24,10 @@ const auth = useAuthStore()
 const { aviso, errorAccion, avisar } = useAvisos(8000)
 const puedeAprobar = computed(() => auth.can('pagos.transferencias', 'aprobar'))
 
-const listado = useListado('pagos-transferencia', { estado: 'dudoso', id_almacen: '', fecha_desde: '', fecha_hasta: '' })
+const listado = useListado('pagos-transferencia', { estado: 'dudoso', canal: '', id_almacen: '', fecha_desde: '', fecha_hasta: '' })
 const { filas, pagina, ultimaPagina, total, cargando, error, filtros } = listado
-watch(() => [filtros.id_almacen, filtros.fecha_desde, filtros.fecha_hasta], () => listado.aplicarFiltros())
+watch(() => [filtros.canal, filtros.id_almacen, filtros.fecha_desde, filtros.fecha_hasta], () => listado.aplicarFiltros())
+const nombreCanal = (p) => CANALES_TRANSFERENCIA[p?.banco] ?? 'Bancolombia'
 
 const fechaHora = (valor) => {
   const d = new Date(valor)
@@ -167,12 +168,19 @@ async function confirmar() {
     <p v-if="aviso" role="status" class="mt-5 rounded-lg bg-jade-100 px-4 py-3 text-sm text-jade-700">{{ aviso }}</p>
     <p v-if="errorAccion" role="alert" class="mt-5 rounded-lg bg-crimson-100 px-4 py-3 text-sm text-crimson-700">{{ errorAccion }}</p>
 
-    <form class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" role="search" @submit.prevent="listado.aplicarFiltros">
+    <form class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5" role="search" @submit.prevent="listado.aplicarFiltros">
       <div>
         <label for="f-estado" class="mb-1.5 block text-sm font-semibold">Estado</label>
         <select id="f-estado" v-model="filtros.estado" class="campo" @change="listado.aplicarFiltros">
           <option value="">Todos</option>
           <option v-for="(e, clave) in ESTADOS_PAGO" :key="clave" :value="clave">{{ e.corto }}</option>
+        </select>
+      </div>
+      <div>
+        <label for="f-canal" class="mb-1.5 block text-sm font-semibold">Pagó por</label>
+        <select id="f-canal" v-model="filtros.canal" class="campo">
+          <option value="">Todos</option>
+          <option v-for="(texto, clave) in CANALES_TRANSFERENCIA" :key="clave" :value="clave">{{ texto }}</option>
         </select>
       </div>
       <div>
@@ -201,7 +209,7 @@ async function confirmar() {
             <p class="mt-0.5 text-lg font-bold">
               {{ formatoMoneda(p.valor) }}
               <span class="text-base font-normal text-mist-600">
-                · {{ p.venta?.doc_venta ? `Venta N.º ${p.venta.doc_venta}` : 'Venta sin cerrar' }} · {{ p.venta?.cliente?.nombre_cliente ?? 'Sin cliente' }}
+                · {{ nombreCanal(p) }} · {{ p.venta?.doc_venta ? `Venta N.º ${p.venta.doc_venta}` : 'Venta sin cerrar' }} · {{ p.venta?.cliente?.nombre_cliente ?? 'Sin cliente' }}
               </span>
             </p>
           </div>
@@ -209,6 +217,7 @@ async function confirmar() {
         </div>
 
         <p v-if="p.motivo" class="mt-3 rounded-lg bg-mist-50 px-3 py-2 text-sm">{{ p.motivo }}</p>
+        <p v-if="!p.tiene_comprobante && ['pendiente', 'dudoso', 'no_validado'].includes(p.estado)" class="mt-2 text-sm font-semibold text-crimson-700">Falta la foto del comprobante: el cajero debe subirla antes de validar.</p>
         <p v-if="p.notificacion" class="mt-2 text-sm text-mist-600">
           Notificación: {{ formatoMoneda(p.notificacion.valor) }} de {{ p.notificacion.pagador }} · {{ fechaHora(p.notificacion.transferencia_at) }}
         </p>
@@ -241,7 +250,10 @@ async function confirmar() {
         </p>
         <template v-if="resolviendo.accion === 'validar'">
           <p class="rounded-lg bg-honey-100 px-3 py-2 text-sm text-honey-700">
-            Verifica en la app o la sucursal virtual de Bancolombia que el dinero entró a la cuenta antes de validar. Al validar, la venta se cierra y descuenta el inventario.
+            Verifica en {{ nombreCanal(resolviendo.pago) }} que el dinero entró antes de validar. Al validar, la venta se cierra y descuenta el inventario.
+          </p>
+          <p v-if="!resolviendo.pago.tiene_comprobante" role="alert" class="rounded-lg bg-crimson-100 px-3 py-2 text-sm font-semibold text-crimson-700">
+            Falta la foto del comprobante: no se puede validar hasta que el cajero la suba.
           </p>
           <p v-if="cargandoComparacion" role="status" class="text-sm text-mist-600">Leyendo el comprobante…</p>
 
@@ -310,6 +322,9 @@ async function confirmar() {
             </label>
             <label class="flex items-center gap-2 text-sm"><input v-model="elegida" type="radio" name="notificacion" value="" class="size-4 accent-plum-600" /> Ninguna (lo verifiqué directamente en la cuenta)</label>
           </fieldset>
+          <p v-else-if="comparacion && !validaSolo(resolviendo.pago.banco)" class="text-sm text-mist-600">
+            Pago por {{ nombreCanal(resolviendo.pago) }}: no hay notificación del banco con qué compararlo. Compara la foto del comprobante con lo que muestra {{ nombreCanal(resolviendo.pago) }}.
+          </p>
           <p v-else-if="comparacion" class="text-sm text-mist-600">No hay notificaciones del banco de un valor parecido. Verifica en la cuenta.</p>
         </template>
         <p v-else class="text-sm">El pago queda como no validado. El cajero podrá cobrar de otra forma o cancelar la venta.</p>
@@ -320,7 +335,7 @@ async function confirmar() {
       </form>
       <template #pie>
         <button type="button" class="btn-secundario" :disabled="enviando" @click="resolviendo = null">Cancelar</button>
-        <button type="submit" form="form-resolver-pago" class="btn-primario" :disabled="enviando">
+        <button type="submit" form="form-resolver-pago" class="btn-primario" :disabled="enviando || (resolviendo?.accion === 'validar' && !resolviendo.pago.tiene_comprobante)">
           {{ enviando ? 'Guardando…' : resolviendo?.accion === 'validar' ? 'Sí, validar' : 'Rechazar pago' }}
         </button>
       </template>

@@ -268,6 +268,7 @@ Route::middleware(['auth:api', 'activo', 'almacen'])->group(function () {
     Route::middleware('permiso:pagos.transferencias,ver')->prefix('reportes/transferencias')->group(function () {
         Route::get('resumen', [ReporteTransferenciasController::class, 'resumen']);
         Route::get('estado', [ReporteTransferenciasController::class, 'porEstado']);
+        Route::get('canal', [ReporteTransferenciasController::class, 'porCanal']);
         Route::get('detalle', [ReporteTransferenciasController::class, 'detalle']);
     });
 

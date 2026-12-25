@@ -67,15 +67,21 @@ final class ValidadorTransferencias
             DB::statement('SELECT pg_advisory_xact_lock(?)', [self::LLAVE]);
             $conteo = ['validados' => 0, 'dudosos' => 0, 'vencidos' => 0];
 
-            $conteo['vencidos'] = PagoTransferencia::whereIn('estado', ['pendiente', 'dudoso'])
-                ->where('vence_at', '<', now())
-                ->update([
-                    'estado' => 'no_validado',
-                    'motivo' => 'Pasó el plazo sin una notificación del banco que lo valide.',
-                    'updated_at' => now(),
-                ]);
+            $vencidos = fn () => PagoTransferencia::whereIn('estado', ['pendiente', 'dudoso'])->where('vence_at', '<', now());
+            $conteo['vencidos'] = $vencidos()->whereIn('banco', PagoTransferencia::CANALES_AUTOMATICOS)->update([
+                'estado' => 'no_validado',
+                'motivo' => 'Pasó el plazo sin una notificación del banco que lo valide.',
+                'updated_at' => now(),
+            ]) + $vencidos()->whereNotIn('banco', PagoTransferencia::CANALES_AUTOMATICOS)->update([
+                'estado' => 'no_validado',
+                'motivo' => 'Pasó el plazo sin que una persona lo validara.',
+                'updated_at' => now(),
+            ]);
 
-            $pagos = PagoTransferencia::whereIn('estado', ['pendiente', 'dudoso'])->lockForUpdate()->get();
+            // Solo los canales con notificación del banco se cruzan; los demás esperan a una persona
+            $pagos = PagoTransferencia::whereIn('estado', ['pendiente', 'dudoso'])
+                ->whereIn('banco', PagoTransferencia::CANALES_AUTOMATICOS)
+                ->lockForUpdate()->get();
             if ($pagos->isEmpty()) {
                 return $conteo;
             }
@@ -101,14 +107,17 @@ final class ValidadorTransferencias
             foreach ($pagos as $pago) {
                 $r = $cruce[$pago->id_pago] ?? ['estado' => 'pendiente'];
 
-                if ($r['estado'] === 'validado') {
+                if ($r['estado'] === 'validado' && ! $pago->comprobante) {
+                    // La foto del comprobante es obligatoria: se valida en cuanto el cajero la suba
+                    $pago->update(['estado' => 'pendiente', 'motivo' => 'Llegó la notificación del banco: falta subir la foto del comprobante para validar.']);
+                } elseif ($r['estado'] === 'validado') {
                     self::aprobar($pago, NotificacionBanco::lockForUpdate()->find($r['id_notificacion']), 'automatica', null, null);
                     $conteo['validados']++;
                 } elseif ($r['estado'] === 'dudoso') {
                     $pago->update(['estado' => 'dudoso', 'motivo' => $r['motivo']]);
                     $conteo['dudosos']++;
-                } elseif ($pago->estado === 'dudoso') {
-                    $pago->update(['estado' => 'pendiente', 'motivo' => null]); // la causa de la duda ya no está
+                } elseif ($pago->estado === 'dudoso' || $pago->motivo) {
+                    $pago->update(['estado' => 'pendiente', 'motivo' => null]); // la causa de la duda (o el aviso de la foto) ya no está
                 }
             }
 
@@ -125,9 +134,12 @@ final class ValidadorTransferencias
         return DB::transaction(function () use ($idPago, $idUsuario, $esAdmin, $nota, $idNotificacion) {
             DB::statement('SELECT pg_advisory_xact_lock(?)', [self::LLAVE]);
             $pago = self::pagoParaResolver($idPago, $idUsuario, $esAdmin, ['pendiente', 'dudoso', 'no_validado']);
+            abort_unless($pago->comprobante, 422, 'Falta la foto del comprobante: el cajero debe subirla antes de validar el pago.');
 
             $notificacion = null;
             if ($idNotificacion) {
+                abort_unless(PagoTransferencia::validaSolo((string) $pago->banco), 422,
+                    'Este pago fue por '.(PagoTransferencia::CANALES[$pago->banco] ?? $pago->banco).': las notificaciones son de Bancolombia y no lo respaldan.');
                 $notificacion = NotificacionBanco::lockForUpdate()->find($idNotificacion);
                 abort_if(! $notificacion || ! in_array($notificacion->estado, ['disponible', 'sospechosa'], true), 422,
                     'Esa notificación no existe o ya respaldó otro pago.');

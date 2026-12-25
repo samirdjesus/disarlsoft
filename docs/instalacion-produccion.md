@@ -198,7 +198,7 @@ schtasks /Run /TN "Disarlsoft respaldo"
 4. Entrar con el administrador y probar una operación.
 
 ## Validación de pagos por transferencia (Bancolombia)
-Las ventas por transferencia esperan la **notificación de Bancolombia** en un buzón dedicado (`validadorpago@gmail.com`). Solo valen correos con **firma digital (DKIM) válida del banco**; la foto del comprobante es solo evidencia.
+Las ventas por transferencia esperan la **notificación de Bancolombia** en un buzón dedicado (`validadorpago@gmail.com`). Solo valen correos con **firma digital (DKIM) válida del banco**. Al cobrar, el cajero elige por dónde pagó el cliente (Addi, BOLD, Bancolombia, Nequi o Davivienda) y adjunta la **foto del comprobante, obligatoria**. Solo los pagos por Bancolombia se validan solos; los demás los valida una persona en *Pagos por transferencia*. Cuando el pago queda validado, la caja suena (el equipo debe tener el sonido activado).
 
 **1. Reenvío AUTOMÁTICO (no manual) desde la cuenta que recibe las notificaciones** (`disarbel2015@gmail.com`). Un reenvío manual («Fwd:») pierde la firma del banco y no sirve.
 - Configuración → *Reenvío y correo POP/IMAP* → *Añadir una dirección de reenvío* → el buzón dedicado (confirmar con el código).

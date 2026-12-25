@@ -2,12 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { formatoMoneda } from '@/utils/formato'
 import ModalDialog from '@/components/ui/ModalDialog.vue'
-import { MEDIOS_PAGO, calcularPago } from './pagos'
+import { CANALES_TRANSFERENCIA, MEDIOS_PAGO, calcularPago, faltaParaTransferencia, validaSolo } from './pagos'
+import { prepararSonido } from '@/utils/sonido'
 
 // Cobro de la venta: medio de pago (efectivo, transferencia o mixto), lo que paga el cliente y el
 // cambio; si algún producto va por debajo del valor mínimo, pide el usuario y la contraseña de un
-// administrador. Con transferencia, la venta queda esperando la notificación del banco: la mercancía
-// se entrega solo cuando el pago se valida.
+// administrador. Con transferencia (o mixto) se elige por dónde pagó (Addi, BOLD, Bancolombia, Nequi,
+// Davivienda) y la foto del comprobante es obligatoria. Bancolombia se valida sola con la notificación;
+// los demás, a mano. La mercancía se entrega solo cuando el pago se valida.
 // No habla con el servidor: avisa con "confirmar" y la pantalla hace el cobro.
 
 const props = defineProps({
@@ -22,6 +24,7 @@ const props = defineProps({
 const emit = defineEmits(['cerrar', 'confirmar'])
 
 const medio = ref('efectivo')
+const canal = ref('')
 const pago = ref('')
 const transferencia = ref('')
 const comprobante = ref(null)
@@ -34,6 +37,7 @@ watch(
   (abierto) => {
     if (!abierto) return
     medio.value = 'efectivo'
+    canal.value = ''
     pago.value = String(props.total)
     transferencia.value = ''
     comprobante.value = null
@@ -53,7 +57,9 @@ const calculo = computed(() =>
 const faltaAutorizacion = computed(
   () => props.requiereAutorizacion && (!usuario.value.trim() || !contrasena.value),
 )
-const puedeCobrar = computed(() => !props.cobrando && !calculo.value.error && !faltaAutorizacion.value)
+const faltaTransferencia = computed(() => faltaParaTransferencia({ medio: medio.value, canal: canal.value, comprobante: comprobante.value }))
+const puedeCobrar = computed(() => !props.cobrando && !calculo.value.error && !faltaTransferencia.value && !faltaAutorizacion.value)
+const nombreCanal = computed(() => CANALES_TRANSFERENCIA[canal.value] ?? '')
 const conTransferencia = computed(() => medio.value !== 'efectivo')
 
 function alElegirArchivo(evento) {
@@ -62,8 +68,10 @@ function alElegirArchivo(evento) {
 
 function enviar() {
   if (!puedeCobrar.value) return
+  prepararSonido() // el aviso de pago validado podrá sonar después
   emit('confirmar', {
     medioPago: medio.value,
+    canalTransferencia: conTransferencia.value ? canal.value : null,
     pago: medio.value === 'transferencia' ? null : Number(pago.value),
     valorTransferencia: medio.value === 'mixto' ? Number(transferencia.value) : null,
     comprobante: conTransferencia.value ? comprobante.value : null,
@@ -120,6 +128,21 @@ const validadaAlCobrar = computed(() => props.resultado && props.resultado.medio
         </div>
       </fieldset>
 
+      <fieldset v-if="conTransferencia">
+        <legend class="mb-1.5 text-sm font-semibold">¿Por dónde pagó?</legend>
+        <div class="grid grid-cols-3 gap-2 sm:grid-cols-5">
+          <label
+            v-for="(texto, clave) in CANALES_TRANSFERENCIA"
+            :key="clave"
+            class="flex cursor-pointer items-center justify-center rounded-lg border px-2 py-2.5 text-sm font-semibold"
+            :class="canal === clave ? 'border-plum-600 bg-plum-100 text-plum-700' : 'border-mist-200'"
+          >
+            <input v-model="canal" type="radio" name="canal-transferencia" :value="clave" class="sr-only" />
+            {{ texto }}
+          </label>
+        </div>
+      </fieldset>
+
       <div v-if="medio === 'mixto'">
         <label for="valor-transferencia" class="mb-1.5 block text-sm font-semibold">Parte por transferencia</label>
         <input id="valor-transferencia" v-model="transferencia" type="number" min="0" step="any" inputmode="decimal" class="campo text-xl" />
@@ -150,15 +173,22 @@ const validadaAlCobrar = computed(() => props.resultado && props.resultado.medio
       </p>
 
       <div v-if="conTransferencia" class="space-y-3 rounded-xl border border-honey-700/30 bg-honey-100 p-4 text-sm text-honey-700">
-        <p>
+        <p v-if="!canal">Elige por dónde pagó el cliente.</p>
+        <p v-else-if="validaSolo(canal)">
           La venta queda <span class="font-bold">esperando la notificación de Bancolombia</span> por
-          {{ formatoMoneda(calculo.transferencia) }}. <span class="font-bold">Entrega la mercancía solo cuando el pago aparezca validado.</span>
+          {{ formatoMoneda(calculo.transferencia) }}; se valida sola y suena un aviso.
+          <span class="font-bold">Entrega la mercancía solo cuando el pago aparezca validado.</span>
+        </p>
+        <p v-else>
+          {{ nombreCanal }} no envía notificación al sistema: <span class="font-bold">un encargado debe verificar el pago en {{ nombreCanal }}</span>
+          y validarlo en «Pagos por transferencia». <span class="font-bold">Entrega la mercancía solo cuando aparezca validado.</span>
         </p>
         <div>
-          <label for="comprobante" class="mb-1 block font-semibold">Foto del comprobante (opcional)</label>
-          <input id="comprobante" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" class="block w-full text-ink-900" @change="alElegirArchivo" />
-          <p class="mt-1 text-xs">Queda como evidencia; el pago se valida con la notificación del banco, no con la foto.</p>
+          <label for="comprobante" class="mb-1 block font-semibold">Foto del comprobante (obligatoria)</label>
+          <input id="comprobante" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required class="block w-full text-ink-900" aria-describedby="ayuda-comprobante" @change="alElegirArchivo" />
+          <p id="ayuda-comprobante" class="mt-1 text-xs">Con ella se comparan el valor, la hora y la referencia contra la notificación. Sin foto el pago no se valida.</p>
         </div>
+        <p v-if="faltaTransferencia" class="font-semibold text-crimson-700">{{ faltaTransferencia }}</p>
       </div>
 
       <fieldset v-if="requiereAutorizacion" class="space-y-3 rounded-xl border border-honey-700/30 bg-honey-100 p-4">

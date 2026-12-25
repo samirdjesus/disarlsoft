@@ -46,3 +46,29 @@ export function calcularPago({ medio = 'efectivo', total, efectivo, transferenci
     error,
   }
 }
+
+// ─── Canal de la transferencia ────────────────────────────────────
+// Por dónde pagó el cliente. Misma lista que el servidor (PagoTransferencia::CANALES). Solo Bancolombia
+// manda al sistema la notificación con firma: esos pagos se validan solos; los demás los valida una
+// persona revisando la plataforma.
+export const CANALES_TRANSFERENCIA = {
+  addi: 'Addi',
+  bold: 'BOLD',
+  bancolombia: 'Bancolombia',
+  nequi: 'Nequi',
+  davivienda: 'Davivienda',
+}
+export const CANALES_AUTOMATICOS = ['bancolombia']
+export const validaSolo = (canal) => CANALES_AUTOMATICOS.includes(canal)
+
+// Con transferencia o mixto hay que elegir el canal y adjuntar la foto del comprobante (obligatoria:
+// con ella se compara contra la notificación). Devuelve el error para mostrar o ''.
+export function faltaParaTransferencia({ medio = 'efectivo', canal = '', comprobante = null } = {}) {
+  if (medio === 'efectivo') return ''
+  if (!CANALES_TRANSFERENCIA[canal]) return 'Elige por dónde pagó el cliente.'
+  if (!comprobante) return 'Adjunta la foto del comprobante de la transferencia.'
+  return ''
+}
+
+// ¿El pago acaba de quedar validado? (para sonar una sola vez, no en cada consulta)
+export const recienValidado = (anterior, nuevo) => anterior !== 'validado' && nuevo === 'validado'

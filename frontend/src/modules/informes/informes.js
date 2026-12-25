@@ -1,6 +1,8 @@
 // Informes: configuración de cada familia y lógica pura (totales, orden, CSV), probada en tests/informes.test.js.
 // Los datos los calcula el servidor; aquí solo se presentan.
 
+import { CANALES_TRANSFERENCIA } from '../ventas/pagos.js'
+
 // ── Columnas reutilizables ──
 const col = (campo, texto, tipo = 'numero', extra = {}) => ({ campo, texto, tipo, ...extra })
 const VENTAS = [
@@ -134,7 +136,7 @@ export const INFORMES = {
   },
   transferencias: {
     titulo: 'Pagos por transferencia',
-    descripcion: 'Pagos por transferencia por fecha en que se registraron (sin los cancelados). Validado: confirmado con la notificación del banco o por una persona; dudoso: requiere revisión; no validado: vencido o rechazado.',
+    descripcion: 'Pagos por transferencia por fecha en que se registraron (sin los cancelados). Validado: confirmado con la notificación del banco o por una persona; dudoso: requiere revisión; no validado: vencido o rechazado. Solo los de Bancolombia se validan solos; Addi, BOLD, Nequi y Davivienda los valida una persona.',
     modulo: 'pagos.transferencias',
     resumen: {
       ruta: 'reportes/transferencias/resumen',
@@ -155,9 +157,18 @@ export const INFORMES = {
         ],
       },
       {
+        clave: 'canal', texto: 'Por canal', ruta: 'reportes/transferencias/canal',
+        columnas: [
+          col('canal', 'Pagó por', 'texto', { valores: CANALES_TRANSFERENCIA }),
+          col('pagos', 'Pagos'), col('valor', 'Valor', 'moneda'), col('valor_validado', 'Validado', 'moneda'),
+          col('valor_por_revisar', 'Por revisar', 'moneda'), col('valor_no_validado', 'No validado', 'moneda'),
+        ],
+      },
+      {
         clave: 'detalle', texto: 'Detalle', ruta: 'reportes/transferencias/detalle',
         columnas: [
           col('registrado', 'Registrado', 'texto'), col('doc_venta', 'Venta', 'texto'), col('cliente', 'Cliente', 'texto'),
+          col('canal', 'Pagó por', 'texto', { valores: CANALES_TRANSFERENCIA }),
           col('valor', 'Valor', 'moneda'), col('estado', 'Estado', 'texto', { valores: ESTADOS_TRANSFERENCIA }),
           col('forma_validacion', 'Cómo', 'texto', { valores: { automatica: 'Notificación del banco', manual: 'A mano' } }),
           col('pagador', 'Quién transfirió', 'texto'), col('cajero', 'Cajero', 'texto'), col('validado_por', 'Revisó', 'texto'),

@@ -84,7 +84,7 @@ class VentaController extends Controller
     public function borradores(Request $request): JsonResponse
     {
         $borradores = VentaCabecera::with(['detalles.producto:id_producto,cod_producto,tam_producto', 'cliente:id_cliente,nombre_cliente,identificacion'])
-            ->with('pagoTransferencia:id_pago,id_venta,estado,motivo,valor,vence_at,comprobante')
+            ->with('pagoTransferencia:id_pago,id_venta,estado,motivo,valor,banco,vence_at,comprobante')
             ->whereIn('estado', ['borrador', 'por_validar']) // las que esperan transferencia siguen abiertas en caja
             ->where('id_usuario', $request->user()->id_usuario)
             ->orderByDesc('updated_at')
@@ -273,11 +273,16 @@ class VentaController extends Controller
             }
 
             if ($conTransferencia) {
+                // Solo Bancolombia manda notificación: los demás canales quedan de una vez para revisión manual
+                $canal = (string) $request->canal_transferencia;
+                $validaSolo = PagoTransferencia::validaSolo($canal);
                 $pago = PagoTransferencia::create([
                     'id_venta' => $cabecera->id_venta,
                     'id_almacen' => $idAlmacen,
                     'valor' => $transferencia,
-                    'estado' => 'pendiente',
+                    'banco' => $canal,
+                    'estado' => $validaSolo ? 'pendiente' : 'dudoso',
+                    'motivo' => $validaSolo ? null : 'Pago por '.PagoTransferencia::CANALES[$canal].': no llega notificación al sistema. Verifica en '.PagoTransferencia::CANALES[$canal].' que el dinero entró y valídalo a mano.',
                     'id_usuario_solicita' => $idUsuario,
                     'vence_at' => now()->addHours((int) config('transferencias.horas_vencimiento')),
                 ]);
@@ -329,7 +334,7 @@ class VentaController extends Controller
             'valor_transferencia' => (float) $pago->valor,
             'efectivo' => $efectivoNecesario,
             'cambio' => round($efectivoRecibido - $efectivoNecesario, 2),
-            'pago_transferencia' => $pago->only(['id_pago', 'estado', 'motivo', 'vence_at']),
+            'pago_transferencia' => $pago->only(['id_pago', 'estado', 'motivo', 'banco', 'vence_at', 'tiene_comprobante']),
             'advertencias' => [],
         ];
     }
@@ -400,6 +405,8 @@ class VentaController extends Controller
     private const MENSAJES = [
         'detalles.*.cantidad.integer' => 'Las cantidades van sin decimales.',
         'detalles.*.cantidad.min' => 'Cada producto debe tener al menos 1 unidad.',
+        'canal_transferencia.required' => 'Elige por dónde pagó el cliente: Addi, BOLD, Bancolombia, Nequi o Davivienda.',
+        'canal_transferencia.in' => 'Ese medio de transferencia no está en la lista.',
     ];
 
     private function reglas(bool $cobrando): array
@@ -423,6 +430,9 @@ class VentaController extends Controller
         if ($cobrando) {
             $reglas['pago'] = 'nullable|numeric|min:0';
             $reglas['medio_pago'] = 'nullable|in:efectivo,transferencia,mixto';
+            // Por dónde pagó: Addi, BOLD, Bancolombia, Nequi o Davivienda (obligatorio con transferencia o mixto)
+            $reglas['canal_transferencia'] = ['nullable', Rule::requiredIf(fn () => in_array(request('medio_pago'), ['transferencia', 'mixto'], true)),
+                Rule::in(array_keys(PagoTransferencia::CANALES))];
             $reglas['valor_transferencia'] = 'required_if:medio_pago,mixto|nullable|numeric|min:0.01|max:999999999';
             $reglas['autorizacion'] = 'nullable|array';
             $reglas['autorizacion.nom_usuario'] = 'required_with:autorizacion|string';

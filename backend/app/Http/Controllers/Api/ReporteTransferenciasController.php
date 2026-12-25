@@ -53,6 +53,19 @@ class ReporteTransferenciasController extends Controller
             ->get());
     }
 
+    // Por dónde pagaron los clientes (para cuadrar lo de cada plataforma)
+    public function porCanal(Request $request): JsonResponse
+    {
+        return response()->json($this->base($request)
+            ->selectRaw("pt.banco as canal, COUNT(*) as pagos, SUM(pt.valor) as valor,
+                SUM(CASE WHEN pt.estado = 'validado' THEN pt.valor ELSE 0 END) as valor_validado,
+                SUM(CASE WHEN pt.estado IN ('pendiente', 'dudoso') THEN pt.valor ELSE 0 END) as valor_por_revisar,
+                SUM(CASE WHEN pt.estado = 'no_validado' THEN pt.valor ELSE 0 END) as valor_no_validado")
+            ->groupBy('pt.banco')
+            ->orderByDesc('valor')
+            ->get());
+    }
+
     // Cada pago, con la venta, quién lo registró, cómo se validó y la notificación que lo respaldó
     public function detalle(Request $request): JsonResponse
     {
@@ -71,7 +84,7 @@ class ReporteTransferenciasController extends Controller
         }
 
         return response()->json($query->selectRaw("pt.id_pago, TO_CHAR(pt.created_at, 'YYYY-MM-DD HH24:MI') as registrado,
-                v.doc_venta, COALESCE(c.nombre_cliente, 'Sin cliente') as cliente, a.nombre as almacen, pt.valor, pt.estado,
+                v.doc_venta, COALESCE(c.nombre_cliente, 'Sin cliente') as cliente, a.nombre as almacen, pt.banco as canal, pt.valor, pt.estado,
                 pt.forma_validacion, us.nombre as cajero, uv.nombre as validado_por, pt.motivo, pt.nota_validacion,
                 n.pagador, TO_CHAR(n.transferencia_at, 'YYYY-MM-DD HH24:MI') as transferencia")
             ->orderByDesc('pt.id_pago')

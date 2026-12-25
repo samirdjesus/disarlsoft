@@ -9,6 +9,26 @@ class PagoTransferencia extends Model
 {
     protected $table = 'pagos_transferencia';
 
+    /**
+     * Por dónde pagó el cliente (columna `banco`). Solo Bancolombia manda al buzón una notificación con
+     * firma: solo esos pagos se validan solos. Los demás los valida una persona revisando esa plataforma.
+     * Misma lista en la restricción de la base (migración 2026_12_25_000001) y en frontend ventas/pagos.js.
+     */
+    public const CANALES = [
+        'addi' => 'Addi',
+        'bold' => 'BOLD',
+        'bancolombia' => 'Bancolombia',
+        'nequi' => 'Nequi',
+        'davivienda' => 'Davivienda',
+    ];
+
+    public const CANALES_AUTOMATICOS = ['bancolombia'];
+
+    public static function validaSolo(string $canal): bool
+    {
+        return in_array($canal, self::CANALES_AUTOMATICOS, true);
+    }
+
     protected $primaryKey = 'id_pago';
 
     protected $fillable = [

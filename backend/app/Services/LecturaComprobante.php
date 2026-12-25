@@ -102,6 +102,10 @@ final class LecturaComprobante
     /** Notificaciones que podrían respaldar el pago: valor parecido y hechas desde 6 horas antes. */
     public static function candidatas(PagoTransferencia $pago): Collection
     {
+        // Addi, BOLD, Nequi, Davivienda: no hay notificación del banco con qué compararlos
+        if (! PagoTransferencia::validaSolo((string) $pago->banco)) {
+            return new \Illuminate\Database\Eloquent\Collection;
+        }
         $valor = (float) $pago->valor;
 
         return NotificacionBanco::whereIn('estado', ['disponible', 'sospechosa'])
@@ -128,7 +132,8 @@ final class LecturaComprobante
         if (isset($datos['valor']) && abs((float) $datos['valor'] - (float) $pago->valor) >= 0.5) {
             $avisos[] = 'El comprobante dice '.self::pesos($datos['valor']).' y la venta es por '.self::pesos($pago->valor).'.';
         }
-        $cuenta = (string) config('transferencias.cuenta');
+        // TRANSFERENCIAS_CUENTA es la de Bancolombia: en Nequi, Davivienda, etc. la cuenta destino es otra
+        $cuenta = PagoTransferencia::validaSolo((string) $pago->banco) ? (string) config('transferencias.cuenta') : '';
         if (! empty($datos['cuenta_destino']) && $cuenta !== ''
             && ! str_ends_with($cuenta, $datos['cuenta_destino']) && ! str_ends_with($datos['cuenta_destino'], $cuenta)) {
             $avisos[] = "El comprobante muestra una transferencia a la cuenta terminada en {$datos['cuenta_destino']}, no a la del negocio (terminada en {$cuenta}).";
@@ -152,6 +157,8 @@ final class LecturaComprobante
         })->values()->all();
 
         return [
+            'canal' => $pago->banco,
+            'valida_solo' => PagoTransferencia::validaSolo((string) $pago->banco),
             'lectura' => [
                 'estado' => $pago->comprobante_lectura,
                 'datos' => $pago->comprobante_datos,

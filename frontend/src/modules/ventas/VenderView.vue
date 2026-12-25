@@ -16,7 +16,8 @@ import BuscadorProductos from './BuscadorProductos.vue'
 import SelectorCliente from './SelectorCliente.vue'
 import CobroModal from './CobroModal.vue'
 import EsperaTransferencia from './EsperaTransferencia.vue'
-import { ESTADOS_PAGO } from './pagos'
+import { ESTADOS_PAGO, recienValidado } from './pagos'
+import { sonarPagoValidado } from '@/utils/sonido'
 
 const auth = useAuthStore()
 const idAlmacen = computed(() => auth.almacenActivo?.id_almacen ?? null)
@@ -251,16 +252,21 @@ function abrirCobro() {
   cobroAbierto.value = true
 }
 
-async function confirmarCobro({ pago, autorizacion, medioPago, valorTransferencia, comprobante }) {
+async function confirmarCobro({ pago, autorizacion, medioPago, valorTransferencia, canalTransferencia, comprobante }) {
   cobrando.value = true
   errorCobro.value = ''
   const entrada = activa.value
   try {
-    const resultado = await ventas.cobrar(entrada, { pago, autorizacion, medioPago, valorTransferencia })
+    const resultado = await ventas.cobrar(entrada, { pago, autorizacion, medioPago, valorTransferencia, canalTransferencia })
     const idPago = resultado.pago_transferencia?.id_pago
     if (idPago && comprobante) {
-      // El comprobante es evidencia: si no sube, el pago se valida igual con la notificación del banco
-      api.subirComprobante(idPago, comprobante).catch((e) => (errorEspera.value = `No se pudo guardar el comprobante. ${mensajeError(e)}`))
+      // La foto es obligatoria: sin ella el pago no se valida. Si no sube, la espera ofrece subirla de nuevo.
+      try {
+        await api.subirComprobante(idPago, comprobante) // si la notificación ya estaba, el servidor valida en el acto
+        ventas.actualizarEspera(entrada, { tiene_comprobante: true })
+      } catch (e) {
+        errorEspera.value = `No se pudo guardar la foto del comprobante: súbela de nuevo. ${mensajeError(e)}`
+      }
     }
     if (resultado.estado === 'por_validar') {
       cobroAbierto.value = false // la venta queda en espera en su pestaña
@@ -298,8 +304,10 @@ async function revisarPagos({ leerCorreo = true } = {}) {
   try {
     if (leerCorreo) await api.revisarTransferencias()
     for (const e of [...esperando.value]) {
+      const antes = e.esperando.estado
       const pago = await api.consultarPagoTransferencia(e.esperando.id_pago)
       ventas.actualizarEspera(e, pago)
+      if (recienValidado(antes, pago.estado)) sonarPagoValidado() // transferencia recibida y aprobada
     }
     errorEspera.value = ''
   } catch (e) {
@@ -314,6 +322,23 @@ watch(() => esperando.value.length, (n) => {
   temporizadorEspera = n ? setInterval(() => revisarPagos(), 8000) : null
 })
 onBeforeUnmount(() => clearInterval(temporizadorEspera))
+
+// La foto no subió al cobrar (o el cajero la cambia): se sube desde la espera
+const subiendoFoto = ref(false)
+async function subirFotoEspera(archivo) {
+  const entrada = activa.value
+  subiendoFoto.value = true
+  errorEspera.value = ''
+  try {
+    await api.subirComprobante(entrada.esperando.id_pago, archivo)
+    ventas.actualizarEspera(entrada, { tiene_comprobante: true })
+    revisarPagos({ leerCorreo: false }) // trae el estado (y suena si quedó validado)
+  } catch (e) {
+    errorEspera.value = `No se pudo guardar la foto del comprobante. ${mensajeError(e)}`
+  } finally {
+    subiendoFoto.value = false
+  }
+}
 
 async function cambiarFormaPago() {
   const entrada = activa.value
@@ -599,6 +624,8 @@ function atajos(evento) {
               :revisando="revisando"
               :procesando="procesandoEspera"
               :error="errorEspera"
+              :subiendo-foto="subiendoFoto"
+              @subir-foto="subirFotoEspera"
               @revisar="revisarPagos()"
               @cambiar-pago="cambiarFormaPago"
               @cerrar="cerrarValidada"

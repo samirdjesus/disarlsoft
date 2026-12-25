@@ -151,7 +151,7 @@ export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () =>
   // Guarda lo último, cobra y cierra la pestaña. Si algo falla, la venta sigue abierta y el error sube.
   // Con transferencia (toda o parte), el servidor deja la venta "por validar": la pestaña queda
   // abierta, en espera, hasta que el pago se valide (o el cajero cambie la forma de pago).
-  async function cobrar(entrada, { pago = null, autorizacion = null, medioPago = 'efectivo', valorTransferencia = null } = {}) {
+  async function cobrar(entrada, { pago = null, autorizacion = null, medioPago = 'efectivo', valorTransferencia = null, canalTransferencia = null } = {}) {
     const auto = autos.get(entrada.venta.clave)
 
     const guardada = await auto.guardarYa()
@@ -166,6 +166,7 @@ export function useVentasAbiertas({ api, idAlmacen, idVendedorPorDefecto = () =>
     if (autorizacion) datos.autorizacion = autorizacion
     if (medioPago !== 'efectivo') datos.medio_pago = medioPago
     if (medioPago === 'mixto') datos.valor_transferencia = Number(valorTransferencia)
+    if (medioPago !== 'efectivo') datos.canal_transferencia = canalTransferencia
 
     const resultado = await api.cobrarVenta(datos)
     if (resultado.estado === 'por_validar') {

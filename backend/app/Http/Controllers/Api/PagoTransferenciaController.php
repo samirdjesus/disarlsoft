@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -34,11 +35,17 @@ class PagoTransferenciaController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $this->validarFiltrosInforme($request, ['estado' => 'nullable|in:pendiente,validado,dudoso,no_validado,cancelado']);
+        $this->validarFiltrosInforme($request, [
+            'estado' => 'nullable|in:pendiente,validado,dudoso,no_validado,cancelado',
+            'canal' => ['nullable', Rule::in(array_keys(PagoTransferencia::CANALES))],
+        ]);
 
         $query = PagoTransferencia::with(self::RELACIONES);
         if ($request->filled('estado')) {
             $query->where('estado', $request->estado);
+        }
+        if ($request->filled('canal')) {
+            $query->where('banco', $request->canal);
         }
         if ($request->filled('id_almacen')) {
             $query->where('id_almacen', $request->id_almacen);
@@ -108,7 +115,11 @@ class PagoTransferenciaController extends Controller
             'comprobante_detalle' => null, 'comprobante_leido_at' => null, 'id_usuario_comprobante' => null,
         ]);
 
-        return response()->json(['ok' => true, 'tiene_comprobante' => true]);
+        // Si la notificación del banco ya había llegado, el pago se valida en el acto
+        ValidadorTransferencias::procesar();
+        $pago->refresh();
+
+        return response()->json(['ok' => true, 'tiene_comprobante' => true, 'estado' => $pago->estado, 'motivo' => $pago->motivo]);
     }
 
     public function verComprobante(Request $request, int $id): Response
